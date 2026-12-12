@@ -111,7 +111,7 @@ public final class NativeRecipeFieldsPage extends KineticPage {
                 ui.button(DUPLICATE_X,y,16).enabled(!session.busy).text(Component.literal("+")).tooltip(tr("duplicate")).onClick(() -> mutate(field,true)).build();
             }
             if(!field.equals(NativeRecipeLayout.append(session.viewPath,"type"))) ui.button(REMOVE_X,y,16).enabled(!session.busy).text(Component.literal("\u2212")).tooltip(tr("remove"))
-                    .onClick(() -> openDialog(tr("remove"),Component.literal(String.join(" / ",field)),tr("remove"),tr("back"),()->mutate(field,false),()->{})).build();
+                    .onClick(() -> openDialog(tr("remove"),pathLabel(field),tr("remove"),tr("back"),()->mutate(field,false),()->{})).build();
         }
     }
 
@@ -194,21 +194,25 @@ public final class NativeRecipeFieldsPage extends KineticPage {
         return false;
     }
     /** The field path in readable labels: "Result / Entry 1" instead of "result / 0". */
-    private Component pathLabel() {
-        if(path.isEmpty()) return Component.literal(session.id);
+    private Component pathLabel(List<String> parts) {
         var recipe=NativeRecipeView.at(session.document,session.viewPath).recipe();
         var label=Component.empty();
-        for(int i=0;i<path.size();i++) {
-            String part=path.get(i);
+        for(int i=0;i<parts.size();i++) {
+            String part=parts.get(i);
             if(i>0) label.append(" / ");
-            label.append(part.chars().allMatch(Character::isDigit)?tr("entry",Integer.parseInt(part)+1):NativeRecipeEditorPage.fieldLabel(recipe,part));
+            label.append(settingName(recipe,part));
         }
         return label;
     }
 
+    private static Component settingName(JsonObject recipe,String key) {
+        if(!key.isEmpty() && key.length()<10 && key.chars().allMatch(c->c>='0' && c<='9'))return tr("entry",Integer.parseInt(key)+1);
+        return NativeRecipeEditorPage.fieldLabel(recipe,key);
+    }
+
     @Override protected void renderBackground(KineticGraphics g,int mx,int my,float pt) {
         KineticTheme.panel(g,0,0,640,360);
-        Component heading=Component.empty().append(title()).append(" \u00b7 ").append(pathLabel());
+        Component heading=path.isEmpty()?title():title().copy().append(" · ").append(pathLabel(path));
         // Centred on the screen, clear of Back and the pager.
         g.scrollingTextCentered(heading,320,8,2*Math.min(320-48,PREV_X-4-320),0xFFFFAA00,false);
         g.scrollingTextCentered(Component.literal((page+1)+"/"+Math.max(1,(keys.size()+PAGE_ROWS-1)/PAGE_ROWS)),PAGE_TEXT_X,8,PAGE_TEXT_W,0xFFFFFFFF,false);
@@ -219,9 +223,9 @@ public final class NativeRecipeFieldsPage extends KineticPage {
             int index=page*PAGE_ROWS+row;if(index>=keys.size())break;
             int y=ROW_Y+row*ROW_PITCH;
             g.fill(4,y,636,y+ROW_PITCH-2,row%2==0?0xFF292929:0xFF222222);
-            g.scrollingText(NativeRecipeEditorPage.fieldLabel(recipe,keys.get(index)),8,y+(ROW_PITCH-2-8)/2,LABEL_W,0xFFFFFFFF,false);
+            g.scrollingText(settingName(recipe,keys.get(index)),8,y+(ROW_PITCH-2-8)/2,LABEL_W,0xFFFFFFFF,false);
             var field=child(keys.get(index));var value=session.document.at(field);
-            if(value.isJsonNull()) g.scrollingText(Component.literal("null"),VALUE_X,y+(ROW_PITCH-2-8)/2,300,0xFFAAAAAA,false);
+            if(value.isJsonNull()) g.scrollingText(tr("type.null"),VALUE_X,y+(ROW_PITCH-2-8)/2,300,0xFFAAAAAA,false);
             if(value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() && isItemField(field,value.getAsString())) {
                 String text=value.getAsString();boolean tag=field.get(field.size()-1).equals("tag")||text.startsWith("#");
                 var nativeValue=NativeRecipeItemData.preview(session.document,field);
@@ -242,7 +246,10 @@ public final class NativeRecipeFieldsPage extends KineticPage {
         String text=value.getAsString();
         var nativeValue=NativeRecipeItemData.preview(session.document,field);
         var choices=previewCache.computeIfAbsent(nativeValue.toString(),key->NativeRecipeStacks.read(nativeValue));
-        var lines=List.<Component>of(Component.literal(text).withStyle(net.minecraft.ChatFormatting.GRAY),tr("item_click"));
+        var lines=new ArrayList<Component>();
+        if(field.get(field.size()-1).equals("tag") || text.startsWith("#"))lines.add(RecipeIngredientNames.tag(text,choices));
+        lines.add(Component.literal(text).withStyle(net.minecraft.ChatFormatting.GRAY));
+        lines.add(tr("item_click"));
         if(!choices.isEmpty())showItemTooltip(NativeRecipeStacks.frame(choices,System.currentTimeMillis()),lines);
         else showTooltip(lines);
         tooltipAnchor(VALUE_X,ROW_Y+row*ROW_PITCH,SLOT,SLOT);

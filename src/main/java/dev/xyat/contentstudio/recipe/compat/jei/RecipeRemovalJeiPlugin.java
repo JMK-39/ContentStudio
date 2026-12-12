@@ -44,6 +44,19 @@ public final class RecipeRemovalJeiPlugin implements IModPlugin {
     }
 
     @Override
+    public void registerGuiHandlers(@Nonnull mezz.jei.api.registration.IGuiHandlerRegistration registration) {
+        registration.addGenericGuiContainerHandler(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class,
+                new mezz.jei.api.gui.handlers.IGuiContainerHandler<net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>>() {
+                    @Override public List<net.minecraft.client.renderer.Rect2i> getGuiExtraAreas(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen) {
+                        if (screen.getMenu() instanceof dev.xyat.contentstudio.recipe.RecipeMenu
+                                || screen.getMenu() instanceof dev.xyat.contentstudio.recipe.UniversalRecipeMenu)
+                            return List.of(new net.minecraft.client.renderer.Rect2i(0,0,screen.width,screen.height));
+                        return List.of();
+                    }
+                });
+    }
+
+    @Override
     public void onRuntimeAvailable(@Nonnull IJeiRuntime runtime) {
         RecipeJeiBridge.setAccess(new Access(runtime));
     }

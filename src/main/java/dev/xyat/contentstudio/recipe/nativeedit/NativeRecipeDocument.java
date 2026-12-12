@@ -9,6 +9,7 @@ import java.util.List;
 public final class NativeRecipeDocument {
     public static final int MAX_CHARS = 12_000;
     private final JsonObject root;
+    private long revision;
 
     public NativeRecipeDocument(JsonObject source) {
         if (!source.has("type") || !source.get("type").isJsonPrimitive()
@@ -27,6 +28,8 @@ public final class NativeRecipeDocument {
     }
 
     public JsonObject json() { return root.deepCopy(); }
+    /** Allows a client preview to detect edits without copying and serializing its draft on every tick. */
+    public long revision() { return revision; }
     /** Native resource IDs may omit minecraft:. Keep the author's JSON unchanged. */
     public static String serializerId(JsonObject source) {
         String type=source.get("type").getAsString();
@@ -65,11 +68,13 @@ public final class NativeRecipeDocument {
         replace(candidate, path, replacement);
         new NativeRecipeDocument(candidate); // Validate before changing the draft.
         replace(root, path, replacement);
+        revision++;
     }
 
     public void setValue(List<String> path,JsonElement value) {
         resolve(path);var candidate=root.deepCopy();replace(candidate,path,value.deepCopy());new NativeRecipeDocument(candidate);
         replace(root,path,value.deepCopy());
+        revision++;
     }
 
     public void duplicate(List<String> path) {
@@ -80,6 +85,7 @@ public final class NativeRecipeDocument {
         resolve(candidate, path.subList(0, path.size() - 1)).getAsJsonArray().add(resolve(path).deepCopy());
         new NativeRecipeDocument(candidate);
         parent.getAsJsonArray().add(resolve(path).deepCopy());
+        revision++;
     }
 
     /** Moves one complete array member, preserving every native or custom field. */
@@ -93,6 +99,7 @@ public final class NativeRecipeDocument {
         for(int i=0;i<=values.size();i++) {if(i==destination)reordered.add(moved);if(i<values.size())reordered.add(values.get(i));}
         var candidate=root.deepCopy();replace(candidate,parentPath,reordered);new NativeRecipeDocument(candidate);
         replace(root,parentPath,reordered);
+        revision++;
     }
 
     public void remove(List<String> path) {
@@ -101,7 +108,8 @@ public final class NativeRecipeDocument {
         JsonElement parent = resolve(path.subList(0, path.size() - 1));
         String key=path.get(path.size()-1);
         if (parent.isJsonArray()) parent.getAsJsonArray().remove(Integer.parseInt(key));
-        else parent.getAsJsonObject().remove(key);
+        else if (parent.getAsJsonObject().remove(key)==null) return;
+        revision++;
     }
 
     public void add(List<String> path, String key, JsonElement value) {
@@ -116,6 +124,7 @@ public final class NativeRecipeDocument {
         new NativeRecipeDocument(candidate);
         if(resolve(path).isJsonObject()) resolve(path).getAsJsonObject().add(key,value.deepCopy());
         else resolve(path).getAsJsonArray().add(value.deepCopy());
+        revision++;
     }
 
     private JsonElement resolve(List<String> path) { return resolve(root, path); }

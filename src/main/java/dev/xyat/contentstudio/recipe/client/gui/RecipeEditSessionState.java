@@ -7,7 +7,8 @@ public final class RecipeEditSessionState {
     private static boolean watching;
     private static final java.util.List<Class<? extends dev.xyat.kineticcore.api.client.gui.page.KineticPage>> RECIPE_PAGES = java.util.List.of(
             RecipeHubPage.class, RecipePage.class, RecipePreviewPage.class, VanillaRecipeHubPage.class,
-            NativeRecipeStationsPage.class, NativeRecipeBrowserPage.class, NativeRecipeEditorPage.class);
+            NativeRecipeStationsPage.class, NativeRecipeBrowserPage.class, NativeRecipeEditorPage.class,
+            TaczRecipeEditorPage.class);
 
     private RecipeEditSessionState() {
     }

@@ -37,6 +37,12 @@ public abstract class RecipeManagerOriginalRecipesMixin extends net.neoforged.ne
         RecipeMemoryManager.endRecipeScan();
     }
 
+    @Inject(method = "finalizeRecipeLoading", at = @At("HEAD"))
+    private void contentstudio$applyConfiguredRecipes(net.minecraft.world.flag.FeatureFlagSet flags,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo callback) {
+        RecipeMemoryManager.applyAfterComponentBinding((RecipeManager) (Object) this);
+    }
+
     @Override
     public void contentstudio$replaceRecipes(RecipeMap recipes) {
         this.recipes = recipes;

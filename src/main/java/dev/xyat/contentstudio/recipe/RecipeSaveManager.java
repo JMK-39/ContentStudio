@@ -57,10 +57,7 @@ public final class RecipeSaveManager {
             if (packet.configIndex() >= 0) {
                 RecipeConfigStore.replaceRecipeAtConfigIndex(packet.configIndex(), record);
             } else {
-                RecipeDatabase.loadDatabase();
-                ArrayList<RecipeRecord> candidateRecords = copyRecords(RecipeDatabase.snapshot());
-                candidateRecords.add(record);
-                RecipeConfigStore.updateRecipes(candidateRecords);
+                RecipeConfigStore.saveDraft(record);
             }
 
             RecipeDatabase.reloadDatabase();

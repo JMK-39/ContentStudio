@@ -29,12 +29,15 @@ public final class NativeRecipeEditorPage extends KineticPage {
     private List<List<ItemStack>> stacks=List.of();
     private List<NativeRecipeVisuals.Icon> nativeIcons=List.of();
     private List<List<String>> fields=List.of();
+    private final Map<String,Component> visibleLabels=new HashMap<>();
     private int selected=-1,fieldPage,diagramPage,diagramPages=1;
     private static final int FIELD_ROWS=12,FIELD_Y=64,FIELD_PITCH=22,FIELD_LABEL_X=424,FIELD_LABEL_W=88,FIELD_CONTROL_X=516,FIELD_CONTROL_W=116;
     private static final int DIAGRAM_X=8,DIAGRAM_Y=64,DIAGRAM_HEIGHT=262;
     private float scale;
     private int diagramX,diagramY;
-    private String stamp="";
+    private NativeRecipeDocument previewDocument;
+    private long previewRevision;
+    private JsonObject previewRecipe;
     private String previewTarget="";
     private final KineticEntityPreview entityPreview=KineticEntityPreview.create();
     private List<List<String>> ingredientTags=List.of();
@@ -47,6 +50,7 @@ public final class NativeRecipeEditorPage extends KineticPage {
     private final dev.xyat.kineticcore.api.client.gui.scroll.KineticScrollController vertical=new dev.xyat.kineticcore.api.client.gui.scroll.KineticScrollController();
     private int slotSize() {return layout.kind().equals("twilight_entities")?34:18;}
     public static KineticPage create(JsonObject body,Runnable refresh) {
+        if (TaczRecipeEditorPage.supports(body)) return new TaczRecipeEditorPage(body,refresh);
         // Third-party recipes use their JEI display when one exists and the built-in diagram otherwise; either way the
         // slots and properties are edited visually, never on the raw field page.
         return new NativeRecipeEditorPage(body,refresh);
@@ -56,7 +60,12 @@ public final class NativeRecipeEditorPage extends KineticPage {
     }
     private void refreshDiagram() {
         previewTarget=session.target;
-        var json=NativeRecipeView.at(session.document,session.viewPath).recipe();stamp=session.document.json().toString();layout=NativeRecipeView.at(session.document,session.viewPath).layout(diagramPage);diagramPages=1;
+        previewDocument=session.document;
+        previewRevision=previewDocument.revision();
+        var view=NativeRecipeView.at(previewDocument,session.viewPath);
+        var json=view.recipe();
+        previewRecipe=json;
+        layout=view.layout(diagramPage);diagramPages=1;
         if(layout.kind().equals("create_sequence"))diagramPages=Math.max(1,(json.getAsJsonArray("sequence").size()+2)/3);
         // Large custom arrays use whole pages, never a cropped or microscopic item grid.
         if(layout.kind().equals("generic")) {
@@ -151,9 +160,8 @@ public final class NativeRecipeEditorPage extends KineticPage {
     @Override protected void build(KineticUi ui) {
         bindDeleteAction(() -> !session.busy && (selected >= 0 || session.added && session.edited),
                 () -> { if (selected >= 0) removeSelectedSlot(); else confirmRecipeRestore(); });
-        fieldIcons.clear();
+        visibleLabels.clear();
         refreshDiagram();
-        ui.textField(48,24,232).enabled(!session.busy).value(session.target).maxLength(256).onChange(v->session.target=v).build();
         fields=NativeRecipeLayout.fields(session.document,selectedPath());
         if(selected<0)fields=NativeRecipeLayout.parameters(session.document,session.viewPath);
         else if(slots.get(selected).output()) {
@@ -165,7 +173,15 @@ public final class NativeRecipeEditorPage extends KineticPage {
                 var all=new ArrayList<>(fields);all.add(NativeRecipeLayout.append(path,"count"));fields=List.copyOf(all);
             }
         }
-        fields=fields.stream().distinct().sorted(Comparator.comparingInt(p->switch(p.get(p.size()-1)){case "id","item","tag"->0;case "count","amount"->1;case "chance"->2;default->3;})).toList();
+        // Unknown serializer-specific options are still editable under More; the visual layout
+        // only offers settings we can describe in the player's language.
+        fields=fields.stream().distinct().filter(path->{
+            String key=path.get(path.size()-1);
+            if(key.equals("type"))return false;
+            var value=valueAt(path);
+            if(value.isString() && value.getAsString().contains(":") && kind(path,value)==FieldKind.TEXT)return false;
+            return visibleLabels.computeIfAbsent(key,name->translatedField(previewRecipe,name))!=null;
+        }).sorted(Comparator.comparingInt(p->switch(p.get(p.size()-1)){case "id","item","tag"->0;case "count","amount"->1;case "chance"->2;default->3;})).toList();
         // A single identity already has the same picker on the diagram. Keep quantities and every other property;
         // the complete slot structure remains available through Slot Fields and Advanced.
         if(selected>=0 && nativeIcons.get(selected)==null && fields.stream().noneMatch(this::isEntity)) {
@@ -179,18 +195,19 @@ public final class NativeRecipeEditorPage extends KineticPage {
             int index=fieldPage*FIELD_ROWS+row;if(index>=fields.size())break;
             buildFieldControl(ui,fields.get(index),FIELD_Y+row*FIELD_PITCH);
         }
-        // The actions share the ID row at the top, right of the ID field.
-        ui.button(284,24,36).text(tr("parameters")).onClick(()->{selected=-1;fieldPage=0;rebuild();}).build();
-        ui.button(324,24,56).text(tr("slot_fields")).enabled(selected>=0&&!session.busy).onClick(()->{
-            var path=selectedPath();
-            var value=session.document.at(path);
-            if((value.isJsonPrimitive()||value.isJsonNull())&&!path.isEmpty())path=path.subList(0,path.size()-1);
-            openChild(new NativeRecipeFieldsPage(session,path));
-        }).build();
-        var root=NativeRecipeView.at(session.document,session.viewPath).recipe();
-        if(NativeRecipeDocument.serializerId(root).equals("create:sequenced_assembly"))
-            ui.button(384,24,56).enabled(!session.busy).text(tr("sequence")).tooltip(tr("sequence_hint")).onClick(()->openChild(new NativeRecipeSequencePage(session))).build();
-        else if(diagramPages==1)ui.button(384,24,56).enabled(!session.busy).text(tr("add_material")).tooltip(tr("add_material_hint")).onClick(this::addMaterial).build();
+        if(NativeRecipeDocument.serializerId(previewRecipe).equals("create:sequenced_assembly"))
+            ui.button(8,26,114).enabled(!session.busy).text(tr("sequence")).tooltip(tr("sequence_hint")).onClick(()->openChild(new NativeRecipeSequencePage(session))).build();
+        else if(!materialPaths().isEmpty())
+            ui.button(8,26,114).enabled(!session.busy).text(tr("add_material")).onClick(this::addMaterial).build();
+        if(selected>=0) {
+            ui.button(128,26,114).text(tr("slot_fields")).enabled(!session.busy).onClick(()->{
+                var path=selectedPath();
+                var value=session.document.at(path);
+                if((value.isJsonPrimitive()||value.isJsonNull())&&!path.isEmpty())path=path.subList(0,path.size()-1);
+                openChild(new NativeRecipeFieldsPage(session,path));
+            }).build();
+            ui.button(248,26,110).text(tr("parameters")).enabled(!session.busy).onClick(()->{selected=-1;fieldPage=0;rebuild();}).build();
+        }
         if(fields.size()>FIELD_ROWS) {
             ui.button(424,334,36).text(Component.literal("<")).enabled(fieldPage>0).onClick(()->{fieldPage--;rebuild();}).build();
             ui.button(596,334,36).text(Component.literal(">")).enabled((fieldPage+1)*FIELD_ROWS<fields.size()).onClick(()->{fieldPage++;rebuild();}).build();
@@ -215,16 +232,16 @@ public final class NativeRecipeEditorPage extends KineticPage {
             @Override protected boolean onMouseRelease(MouseInput input) {return vertical.release(input.button());}
         });
         ui.button(4,4,40).text(tr("back")).enabled(!session.busy).onClick(this::close).build();
-        ui.button(444,24,36).text(tr("advanced")).enabled(!session.busy).onClick(()->openChild(new NativeRecipeFieldsPage(session,List.of()))).build();
-        // An original recipe can be taken out of the game here, or brought back; recipes added by players use Delete instead.
-        if(!session.added&&!session.creating)ui.button(484,24,56).text(tr(session.removed?"enable_recipe":"disable_recipe")).tooltip(tr(session.removed?"enable_recipe_hint":"disable_recipe_hint"))
-                .enabled(!session.busy).onClick(()->send(session.removed?"enable":"disable")).build();
-        ui.button(544,24,48).text(tr(session.added?"delete_recipe":"restore")).enabled(session.edited&&!session.busy).onClick(this::confirmRecipeRestore).build();
-        ui.button(596,24,40).text(tr("save")).enabled(!session.busy).onClick(()->send("save")).build();
+        ui.button(444,4,84).text(tr("more_actions")).expands().enabled(!session.busy).onClick(()->{
+            var actions=new ArrayList<KineticOverlays.MenuItem>();
+            actions.add(KineticOverlays.MenuItem.action(tr("advanced"),()->openChild(new NativeRecipeFieldsPage(session,List.of()))));
+            if(!session.added&&!session.creating)actions.add(KineticOverlays.MenuItem.action(tr(session.removed?"enable_recipe":"disable_recipe"),()->send(session.removed?"enable":"disable")));
+            if(session.edited)actions.add(KineticOverlays.MenuItem.danger(tr(session.added?"delete_recipe":"restore"),this::confirmRecipeRestore));
+            openContextMenu(444,24,actions,180);
+        }).build();
+        ui.button(534,4,98).text(tr(session.busy?"saving_action":session.creating?"create_action":"save_action")).enabled(!session.busy).onClick(()->send("save")).build();
     }
     private enum FieldKind {BOOLEAN,INTEGER,DECIMAL,ITEM,TAG,FLUID,EFFECT,ENTITY,CHOICE,TEXT}
-    private record FieldIcon(int x,int y,ItemStack stack) {}
-    private final List<FieldIcon> fieldIcons=new ArrayList<>();
     // Keys whose numbers are fractions even when the current value happens to be whole.
     private static final Set<String> DECIMAL_KEYS=Set.of("chance","experience","xp","exp","probability","saturation","saturationModifier","multiplier");
     private static final Set<String> FLUID_KEYS=Set.of("fluid","fluidName","FluidName","fluid_id");
@@ -256,12 +273,12 @@ public final class NativeRecipeEditorPage extends KineticPage {
                     .enabled(enabled).allowNegative(true).value(value.getAsNumber()).tooltip(tooltip).onChange(v->edit(field,v)).build();
             case ITEM,TAG -> {
                 var stacks=NativeRecipeStacks.read(NativeRecipeItemData.preview(session.document,field));
-                var icon=stacks.isEmpty()?new ItemStack(net.minecraft.world.item.Items.BARRIER):NativeRecipeStacks.frame(stacks,System.currentTimeMillis());
+                var icon=stacks.isEmpty()?ItemStack.EMPTY:stacks.get(0);
                 Component name=value.getAsString().startsWith("#")||field.get(field.size()-1).equals("tag")
-                        ?Component.literal("#"+value.getAsString().replaceFirst("^#","")):stacks.isEmpty()?Component.literal(value.getAsString()):icon.getHoverName();
-                // A standard-height button keeps every row the same height; the item icon is drawn in its own slot to the left.
-                fieldIcons.add(new FieldIcon(x,y,icon));
-                ui.button(x+18,y,w-18).enabled(enabled).text(name).tooltip(tooltip.copy().append("\n").append(tr("pick_hint"))).onClick(()->{if(!session.busy)pick(field);}).build();
+                        ?RecipeIngredientNames.tag(value.getAsString(),stacks):stacks.isEmpty()?tr("material_unavailable"):icon.getHoverName();
+                var slot=new RecipeItemChoice(x,y,icon,name.copy().append("\n").append(tr("pick_hint")),()->pick(field));
+                slot.setEnabled(enabled);
+                ui.add(slot);
             }
             case FLUID -> ui.button(x,y,w).enabled(enabled).text(idName(NativeRecipeIdPicker.fluids(),value.getAsString())).tooltip(tooltip.copy().append("\n").append(tr("pick_hint")))
                     .onClick(()->openChild(new NativeRecipeIdPicker(fieldLabel(field),NativeRecipeIdPicker.fluids(),value.getAsString(),id->{edit(field,id);rebuild();}))).build();
@@ -315,7 +332,7 @@ public final class NativeRecipeEditorPage extends KineticPage {
         });
     }
     @Override protected void onTick() {
-        if(!stamp.equals(session.document.json().toString())||!previewTarget.equals(session.target)||previewGeneration!=RecipeJeiBridge.generation())rebuild();
+        if(previewDocument!=session.document||previewRevision!=session.document.revision()||!previewTarget.equals(session.target)||previewGeneration!=RecipeJeiBridge.generation())rebuild();
         positionDiagram();
         if(jeiPreview!=null)try{jeiPreview.tick();}catch(RuntimeException error){previewError="jei_preview_failed";jeiPreview=null;}
     }
@@ -382,20 +399,83 @@ public final class NativeRecipeEditorPage extends KineticPage {
             actions.add(KineticOverlays.MenuItem.action(tr("duplicate_material"),()->{if(!session.invalid.isEmpty()){KineticOverlays.toast(tr("invalid"));return;}session.document.duplicate(path);selected=-1;rebuild();}));
         actions.add(KineticOverlays.MenuItem.danger(tr("remove_slot"),this::removeSelectedSlot));return List.copyOf(actions);
     }
-    private void addMaterial() {
-        if(!session.invalid.isEmpty()){KineticOverlays.toast(tr("invalid"));return;}
+    private List<List<String>> materialPaths() {
         var paths=new LinkedHashSet<List<String>>();var root=NativeRecipeView.at(session.document,session.viewPath);
         for(var slot:root.layout(0).slots())if(!slot.output()&&!slot.path().isEmpty()) {
             var parent=slot.path().subList(0,slot.path().size()-1);if(session.document.at(parent).isJsonArray())paths.add(parent);
         }
-        if(paths.isEmpty()){openChild(new NativeRecipeFieldsPage(session,session.viewPath));return;}
-        openContextMenu(184,336,paths.stream().map(path->KineticOverlays.MenuItem.action(Component.literal(String.join(" / ",path)),()->{
-            var array=session.document.at(path).getAsJsonArray();
-            if(array.isEmpty()){openChild(new NativeRecipeFieldsPage(session,path));return;}
-            session.document.duplicate(NativeRecipeLayout.append(path,Integer.toString(array.size()-1)));rebuild();
-            var added=NativeRecipeLayout.append(path,Integer.toString(array.size()));
-            openChild(new NativeRecipeFieldsPage(session,session.document.at(added).isJsonPrimitive()?path:added));
-        })).toList(),196);
+        for(String key:List.of("ingredients","inputs")) {
+            var value=previewRecipe.get(key);
+            if(value!=null && value.isJsonArray() && value.getAsJsonArray().isEmpty())
+                paths.add(NativeRecipeLayout.append(session.viewPath,key));
+        }
+        return List.copyOf(paths);
+    }
+    private void addMaterial() {
+        if(!session.invalid.isEmpty()){KineticOverlays.toast(tr("invalid"));return;}
+        var paths=materialPaths();
+        if(paths.size()==1) {chooseMaterial(paths.get(0));return;}
+        openContextMenu(8,46,paths.stream().map(path->KineticOverlays.MenuItem.action(
+                fieldLabel(path),()->chooseMaterial(path))).toList(),196);
+    }
+    private void chooseMaterial(List<String> path) {
+        var array=session.document.at(path).getAsJsonArray();
+        var template=array.isEmpty()?null:array.get(array.size()-1);
+        if(template==null && NativeRecipeDocument.serializerId(previewRecipe).equals("minecraft:crafting_shapeless")) {
+            //? if >=26.1 {
+            /*template=new JsonPrimitive("minecraft:stone");
+            *///?} else {
+            template=JsonParser.parseString("{\"item\":\"minecraft:stone\"}");
+            //?}
+        }
+        if(template==null) {
+            openChild(new NativeRecipeAddFieldPage(session.document,path));return;
+        }
+        if(!selectableIngredient(template)) {
+            openContextMenu(8,46,List.of(
+                    KineticOverlays.MenuItem.action(tr("duplicate_material"),()->{
+                        try {
+                            session.document.duplicate(NativeRecipeLayout.append(path,Integer.toString(array.size()-1)));
+                            var added=NativeRecipeLayout.append(path,Integer.toString(array.size()));
+                            openChild(new NativeRecipeFieldsPage(session,session.document.at(added).isJsonPrimitive()?path:added));
+                        }catch(IllegalArgumentException invalid){KineticOverlays.toast(tr("invalid"));}
+                    }),
+                    KineticOverlays.MenuItem.action(tr("add_field"),()->openChild(new NativeRecipeAddFieldPage(session.document,path)))
+            ),194);
+            return;
+        }
+        JsonElement shape=template;
+        KineticSelectors.openItemSelector(choice->{
+            if(choice==null||choice.isMod()||!choice.isItem()&&!choice.isTag())return;
+            var ingredient=new JsonObject();
+            if(choice.isTag())ingredient.addProperty("tag",choice.value());
+            else ingredient=NativeRecipeStacks.encode(choice.stack());
+            try {
+                var candidate=new NativeRecipeDocument(session.document.json());
+                var added=NativeRecipeLayout.append(path,Integer.toString(array.size()));
+                candidate.add(path,"",shape);
+                NativeRecipeItemData.select(candidate,added,ingredient,false);
+                session.document=candidate;selected=-1;fieldPage=0;rebuild();
+            }catch(IllegalArgumentException invalid){KineticOverlays.toast(tr("invalid"));}
+        });
+    }
+    private static boolean selectableIngredient(JsonElement template) {
+        if(template.isJsonObject()) {
+            var object=template.getAsJsonObject();
+            for(String key:List.of("ingredient","base_ingredient","baseIngredient","item")) {
+                var inner=object.get(key);
+                if(inner!=null && inner.isJsonObject())return selectableIngredient(inner);
+            }
+            if(!simpleIngredient(object))return false;
+        } else if(!template.isJsonPrimitive())return false;
+        return !NativeRecipeStacks.read(template).isEmpty()||!NativeRecipeStacks.tagIds(template).isEmpty();
+    }
+    private static boolean simpleIngredient(JsonObject value) {
+        return value.keySet().stream().allMatch(Set.of("id","item","tag","count","nbt","components","type","neoforge:ingredient_type")::contains)
+                && (value.has("id")||value.has("item")||value.has("tag"))
+                && (!value.has("type")||value.get("type").isJsonPrimitive() && Set.of("forge:nbt","forge:partial_nbt","contentstudio:component_patch").contains(value.get("type").getAsString()))
+                && (!value.has("neoforge:ingredient_type")||value.get("neoforge:ingredient_type").isJsonPrimitive()
+                        && value.get("neoforge:ingredient_type").getAsString().equals("contentstudio:component_patch"));
     }
     private void confirmRecipeRestore() {
         openDialog(tr(session.added?"delete_recipe":"restore"), tr(session.added?"delete_recipe_confirm":"restore_confirm"),
@@ -414,17 +494,15 @@ public final class NativeRecipeEditorPage extends KineticPage {
         positionDiagram();
         KineticTheme.panel(g,0,0,640,360);
         // The workstation is named after its JEI category, so a Create crusher reads "Recipe Editor · Crushing".
-        g.scrollingTextCentered(jeiPreview==null?title():title().copy().append(" · ").append(jeiPreview.category()),320,8,2*(320-48),0xFFFFAA00,false);g.scrollingText(tr("id"),4,28,40,0xFFFFFFFF,false);
-        KineticTheme.surface(g,4,44,fields.isEmpty()?632:412,312,KineticTheme.Surface.PANEL_ALT);
+        g.scrollingTextCentered(jeiPreview==null?title():title().copy().append(" · ").append(jeiPreview.category()),320,9,236,KineticTheme.current().text(),false);
+        if(selected<0)g.scrollingText(tr("editor_guide"),132,30,496,KineticTheme.current().text(),false);
+        KineticTheme.surface(g,4,48,fields.isEmpty()?632:412,308,KineticTheme.Surface.PANEL_ALT);
         if(!fields.isEmpty()) {
-            KineticTheme.surface(g,420,44,216,312,KineticTheme.Surface.PANEL_ALT);
-            g.vLine(418,44,356,KineticTheme.current().accentHover());
-            g.scrollingText(selected<0?tr("parameters"):tr(slots.get(selected).output()?"output_slot":"input_slot"),424,48,208,0xFFFFAA00,false);
+            KineticTheme.surface(g,420,48,216,308,KineticTheme.Surface.PANEL_ALT);
+            g.scrollingText(selected<0?tr("parameters"):tr(slots.get(selected).output()?"output_slot":"input_slot"),424,51,208,KineticTheme.current().accentHover(),false);
         }
-        g.hLine(4,636,44,KineticTheme.current().accentHover());
         // Each row: the translated field name on the left, its control on the right, both centred on the row.
         for(int row=0;row<FIELD_ROWS;row++) {int i=fieldPage*FIELD_ROWS+row;if(i<fields.size())g.scrollingText(fieldLabel(fields.get(i)),FIELD_LABEL_X,FIELD_Y+row*FIELD_PITCH+4,FIELD_LABEL_W,0xFFFFFFFF,false);}
-        for(var icon:fieldIcons){KineticTheme.itemSlot(g,icon.x(),icon.y(),16,4,false);KineticTheme.item(g,icon.stack(),icon.x(),icon.y(),16,0.75F,false);}
         if(fields.size()>FIELD_ROWS)g.scrollingTextCentered(Component.literal((fieldPage+1)+" / "+Math.max(1,(fields.size()+FIELD_ROWS-1)/FIELD_ROWS)),528,324,128,0xFFFFFFFF,false);
         if(!previewError.isEmpty()) {g.wrappedText(tr(previewError),DIAGRAM_X,DIAGRAM_Y+16,diagramWidth(),0xFFAAAAAA);return;}
         if(jeiPreview!=null&&previewGeneration==RecipeJeiBridge.generation()) {
@@ -552,9 +630,14 @@ public final class NativeRecipeEditorPage extends KineticPage {
     }
     private Component fieldLabel(List<String> path) {
         String key=path.get(path.size()-1);
-        return fieldLabel(NativeRecipeView.at(session.document,session.viewPath).recipe(),key);
+        var label=visibleLabels.get(key);
+        return label==null?fieldLabel(previewRecipe,key):label;
     }
     static Component fieldLabel(JsonObject json,String key) {
+        var label=translatedField(json,key);
+        return label==null?Component.literal(humanize(key)):label;
+    }
+    private static Component translatedField(JsonObject json,String key) {
         String type=NativeRecipeDocument.serializerId(json);
         String mod=type.substring(0,type.indexOf(':'));
         if(mod.equals("goety")&&key.equals("duration"))return tr("field.seconds");
@@ -577,14 +660,16 @@ public final class NativeRecipeEditorPage extends KineticPage {
             case "saturation","saturationBonus","saturation_bonus","saturationModifier","saturation_modifier","saturationBonusModifier"->"saturation";
             case "nutrition","hunger","food"->"nutrition";case "capacity","capacityExtra","capacity_extra"->"capacity";
             case "min","minimum"->"min";case "max","maximum"->"max";case "score"->"score";case "bonus"->"bonus";
-            case "type"->"recipe_type";case "ingredients","ingredient","inputs","input"->"ingredients";
+            case "type"->"recipe_type";case "ingredients","ingredient","inputs","input","materials","material"->"ingredients";
+            case "ingredients_count","input_count","count_per_input"->"input_count";case "result_count","output_count"->"result_count";
+            case "items","alternatives","values"->"alternatives";case "sequence","steps"->"sequence";
             case "result","results","output","outputs"->"result";case "key"->"pattern_key";case "pattern"->"pattern";
             case "base"->"base";case "addition"->"addition";case "template"->"template";case "nbt"->"nbt";
             case "components"->"components";case "conditions","forge:conditions","neoforge:conditions"->"conditions";
             default->null;};
-        return known==null?Component.literal(humanize(key)):tr("field."+known);
+        return known==null?null:tr("field."+known);
     }
-    // An unmapped key reads as words ("processingTime" -> "Processing Time"); the raw key stays in the tooltip.
+    // Unmapped names are only shown by the advanced editor.
     private static String humanize(String key) {
         var words=key.replaceAll("([a-z0-9])([A-Z])","$1 $2").replace('_',' ').replace('-',' ').trim().split("\\s+");
         var result=new StringBuilder();
@@ -593,7 +678,7 @@ public final class NativeRecipeEditorPage extends KineticPage {
     }
     private Component fieldTooltip(List<String> path) {
         String key=path.get(path.size()-1);
-        Component label=fieldLabel(path).copy().append("\n").append(Component.literal(key).withStyle(net.minecraft.ChatFormatting.GRAY));
+        Component label=fieldLabel(path);
         if(key.equals("craftType")) {
             String translation=dev.xyat.kineticcore.api.client.search.KineticSearch.resolveTranslation("jei.goety.craftType."+valueAt(path).getAsString());
             if(translation!=null)label=label.copy().append("\n").append(Component.literal(translation).withStyle(net.minecraft.ChatFormatting.GOLD));
@@ -605,17 +690,13 @@ public final class NativeRecipeEditorPage extends KineticPage {
     }
     // Every slot says what it is and what clicking does, so input and output slots are never confused.
     @Override protected void renderTooltips(int mx,int my) {
-        for(var icon:fieldIcons)if(mx>=icon.x()&&mx<icon.x()+16&&my>=icon.y()&&my<icon.y()+16) {
-            if(!icon.stack().isEmpty())showItemTooltip(icon.stack());
-            return;
-        }
         if(!insideDiagram(mx,my))return;
         for(int i=0;i<slots.size();i++) {
             var s=slots.get(i);float x=diagramX+s.x()*scale,y=diagramY+s.y()*scale;
             int width=jeiPreview==null?slotSize():jeiSlots.get(i).width(),height=jeiPreview==null?slotSize():jeiSlots.get(i).height();
             if(mx>=x && mx<x+width*scale && my>=y && my<y+height*scale) {
                 var lines=new ArrayList<Component>();var choices=stacks.get(i);
-                for(String id:ingredientTags.get(i))lines.add(Component.literal("#"+id).withStyle(net.minecraft.ChatFormatting.GOLD));
+                if(!ingredientTags.get(i).isEmpty())lines.add(RecipeIngredientNames.describe(session.document.at(s.path()),choices).copy().withStyle(net.minecraft.ChatFormatting.GOLD));
                 lines.add(slotRole(s.output()));
                 String mob=null;for(var field:NativeRecipeLayout.fields(session.document,s.path()))if(isEntity(field)){mob=valueAt(field).getAsString();break;}
                 if(mob!=null){lines.add(0,entityName(mob));lines.add(tr("slot_hint.entity"));}
@@ -633,7 +714,6 @@ public final class NativeRecipeEditorPage extends KineticPage {
             if(!slot.editable()||jeiSlots.contains(slot))continue;
             if(mx>=diagramX+slot.x()&&mx<diagramX+slot.x()+slot.width()&&my>=diagramY+slot.y()&&my<diagramY+slot.y()+slot.height()) {
                 var lines=new ArrayList<Component>();
-                if(!slot.name().isEmpty())lines.add(Component.literal(slot.name()));
                 lines.add(slotRole(slot.output()));lines.add(tr("slot_hint.unbound"));
                 showTooltip(lines,260);return;
             }
@@ -679,7 +759,7 @@ public final class NativeRecipeEditorPage extends KineticPage {
     }
     @Override protected boolean onCloseRequested() {
         if(session.busy)return true;
-        if(session.creating || !session.invalid.isEmpty() || !stamp.equals(session.original) || !session.id.equals(session.target)) {
+        if(session.creating || !session.invalid.isEmpty() || !session.document.json().toString().equals(session.original) || !session.id.equals(session.target)) {
             openDialog(tr("discard"),tr("discard_confirm"),tr("discard"),tr("back"),this::navigateBack,()->{});return true;
         }return false;
     }

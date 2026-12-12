@@ -52,6 +52,21 @@ class NativeRecipeDocumentTest {
         assertTrue(doc.json().has("type"));
         assertEquals(1, doc.at(List.of("result")).getAsJsonArray().size());
     }
+    @Test void previewRevisionTracksSuccessfulEditsButNotReadsOrFailedValidation() {
+        var doc=sample();
+        var path=List.of("result","0");
+        doc.json();doc.children(path);doc.at(path);
+        assertEquals(0L,doc.revision());
+        assertThrows(IllegalArgumentException.class,()->doc.setPrimitive(List.of("result","0","count"),"x"));
+        assertEquals(0L,doc.revision());
+        doc.setPrimitive(List.of("result","0","count"),"5");
+        doc.setValue(List.of("result","0","chance"),new com.google.gson.JsonPrimitive(0.5));
+        doc.duplicate(path);
+        doc.move(path,1);
+        doc.remove(List.of("result","1"));
+        doc.add(path,"custom",new com.google.gson.JsonPrimitive(true));
+        assertEquals(6L,doc.revision());
+    }
     @Test void addsMissingOptionalFieldsAndEmptyArrayMembersWithoutReplacingExistingData() {
         var doc=sample();
         doc.add(List.of("result","0"),"bonus",new com.google.gson.JsonPrimitive(2));

@@ -1,3 +1,13 @@
+2026年12月11日 — 26.12.11 — Visual recipe editing / 可视化配方编辑
+- In the TaCZ and vanilla editors, click an ingredient slot on the left or the output slot on the right to choose or replace its item. Hover to see what the slot contains. Empty slots show a plus sign.
+- Create a TaCZ recipe from the Recipe Manager home page. Choose a pack variant, set the output quantity, add materials or tags, and see which installed workbenches will list it. The editor checks the draft before saving. Existing recipes can also be opened or copied.
+- Browse recipes by named output icons. Search and scroll position are retained when returning to the list. The vanilla workstation editor shows its actual ingredient slots and the result side by side.
+- Large catalogs reuse paged results and load visible icons on demand. Searches keep keyboard focus when results arrive. Saving a vanilla draft again updates the same recipe. On NeoForge 26.1.2, saved component-bearing results also load when starting the game with an existing world.
+- 在 TaCZ 和原版编辑器里，点左侧材料槽或右侧成品槽即可选择、更换物品。空槽用加号标记，悬停在已选图标上即可查看详情。
+- 从配方管理器首页可直接新建 TaCZ 配方。点选枪包变体、调整产量、添加材料或标签后，可预览收录配方的工作台和分类。保存前会提示需要补齐的内容，也可打开或复制已有配方。
+- 配方目录按成品图标与名称展示，从编辑页返回时保留搜索和滚动位置。原版工位编辑器并排显示实际材料槽与成品。
+- 大型配方目录复用分页结果，物品图标按可见范围加载。数据返回时保留搜索框焦点。原版同一草稿再次保存会更新原记录，NeoForge 26.1.2 在冷启动已有世界时也能正确读取带组件的成品。
+
 2026年11月26日 — 26.11.26 — Empty loot fallback / 空战利品回退
 - Explicit air and unavailable item IDs resolve to empty loot entries, preserving their roll weights and conditions. Invalid tables yield no items. Explicit vanilla barrier rewards still work, and the source JSON is preserved.
 - 明确配置的空气和缺失物品在运行时变为空战利品条目，保留抽取权重和条件。无法解析的整张战利品表不再产出物品。正常配置的原版屏障仍可掉落，原始 JSON 不会被改写。

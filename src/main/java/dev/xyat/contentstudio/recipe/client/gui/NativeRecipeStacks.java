@@ -128,7 +128,8 @@ final class NativeRecipeStacks {
     }
     private static void tag(String value,List<ItemStack> result) {
         var id=KineticResourceIds.tryParse(value);if(id==null)return;
-        for(var item:KineticRegistries.items().values())if(KineticRegistries.items().isInTag(item,id)) {
+        var key=net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.ITEM,id);
+        for(var item:KineticRegistries.items().valuesInTag(key)) {
             result.add(new ItemStack(item));if(result.size()>=128)break;
         }
     }

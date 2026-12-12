@@ -140,8 +140,14 @@ public final class RecipeNetworkClient {
         if (listener != null) listener.acceptImpactPage(page);
     }
 
+    private static java.lang.ref.WeakReference<RecipePage> savingEditor=new java.lang.ref.WeakReference<>(null);
+
+    public static void trackSave(RecipePage page) { savingEditor=new java.lang.ref.WeakReference<>(page); }
+
     public static void handleRecipeRecords(RecipeNetwork.RecipeRecordsSyncPacket packet) {
         RecipeDatabase.setClientRecords(packet.records());
+        var editor=savingEditor.get();
+        if(editor!=null && editor.confirmSavedRecords(packet.records()))savingEditor.clear();
         KineticPage current = KineticGui.currentPage();
         if (current instanceof RecipePreviewPage preview) {
             preview.refreshFromServer();
@@ -151,6 +157,8 @@ public final class RecipeNetworkClient {
     }
 
     public static void handleToast(RecipeNetwork.ToastPacket packet) {
+        var editor=savingEditor.get();
+        if(editor!=null && editor.rejectFailedSave(packet.message()))savingEditor.clear();
         KineticPage screen = KineticGui.currentPage();
         if (screen instanceof RecipeHubPage value) {
             value.showToast(packet.message());

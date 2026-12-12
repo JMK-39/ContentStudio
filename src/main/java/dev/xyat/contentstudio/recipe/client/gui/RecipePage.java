@@ -7,7 +7,6 @@ import dev.xyat.kineticcore.api.client.gui.page.KineticContainerPage;
 import dev.xyat.kineticcore.api.client.gui.render.KineticGraphics;
 import dev.xyat.kineticcore.api.client.gui.render.KineticTexture;
 import dev.xyat.kineticcore.api.client.gui.selector.KineticSelectors;
-import dev.xyat.kineticcore.api.client.gui.text.KineticText;
 import dev.xyat.kineticcore.api.client.gui.theme.KineticTheme;
 import dev.xyat.kineticcore.api.client.gui.ui.KineticUi;
 import dev.xyat.kineticcore.api.client.gui.ui.NumberType;
@@ -39,9 +38,7 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
     private static final KineticTexture FURNACE_BG = KineticTexture.of("minecraft", "textures/gui/container/furnace.png");
     private static final KineticTexture SMITHING_BG = KineticTexture.of("minecraft", "textures/gui/container/smithing.png");
     private static final KineticTexture STONECUTTER_BG = KineticTexture.of("minecraft", "textures/gui/container/stonecutter.png");
-    private static final int OUTPUT_SLOT_SIZE = 16;
-    private static final int COUNT_INPUT_WIDTH = 26;
-    private static final int COUNT_INPUT_FRAME_PADDING = 2;
+    private static final int SIDE_WIDTH = 128;
 
     private boolean isShapeless = false;
     private final int[] inputNbtModes = new int[9];
@@ -52,15 +49,25 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
 
     private KineticNumberField countInput;
     private KineticButton saveButton;
-    private int boxX;
-    private int boxY;
+    private RecipeItemChoice productSlot;
+    private final List<RecipeItemChoice> ingredientSlots = new ArrayList<>();
+    private final ItemStack[] observed = new ItemStack[10];
+    private int occupied;
+    private String issue = "", observedCount = null;
+    private StoredRecipe savedRecipe,pendingRecipe;
+    private long retryAt;
+    private boolean unchanged;
 
     public RecipePage(UniversalRecipeMenu menu, Component title) {
         super(menu, title);
         // 原 isPauseScreen() 返回 false / Former isPauseScreen() returned false.
         setPausesGame(false);
         setImageSize(176, 166);
+        if(menu.editUuid==null || menu.editUuid.isBlank())menu.editUuid=java.util.UUID.randomUUID().toString();
+        boolean editing=menu.clientRecordData!=null;
         loadInitialDraft();
+        if(menu.type==RecipeRegistry.EditorType.SMITHING)outputUseNbt=false;
+        if(editing)savedRecipe=currentRecipe(Integer.parseInt(draftCountText));
         configureStandaloneDraft(this::captureRecipeDraft, this::restoreRecipeDraft);
     }
 
@@ -164,84 +171,172 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
         showToast(KineticI18n.translatable(key, args));
     }
 
-    @Override
-    protected void build(KineticUi ui) {
-        if (menu().type == RecipeRegistry.EditorType.SMITHING) {
-            this.outputUseNbt = false;
-            setTitleLabelPosition(imageWidth() - KineticText.width(title()) - 10, 10);
+    private static Component guide(String key,Object... args) {
+        return KineticI18n.translatable("gui.contentstudio.recipe.guide."+key,args);
+    }
+
+    private int leftCard() { return leftPos()-SIDE_WIDTH-12; }
+    private int rightCard() { return leftPos()+imageWidth()+12; }
+    private int cardTop() { return topPos()-27; }
+    private int inputSlots() {
+        return menu().type==RecipeRegistry.EditorType.CRAFTING?9:menu().type==RecipeRegistry.EditorType.SMITHING?3:1;
+    }
+
+    @Override protected void build(KineticUi ui) {
+        if(menu().type==RecipeRegistry.EditorType.SMITHING)outputUseNbt=false;
+        int left=leftCard(), right=rightCard(), top=cardTop();
+        ui.button(12,8,52).text(KineticI18n.translatable("gui.contentstudio.recipe.recipehud.back"))
+                .layer(1).onClick(this::returnFromRecipeEditor).build();
+        saveButton=ui.button(width()-98,8,86).text(KineticI18n.translatable("gui.contentstudio.recipe.native.save"))
+                .layer(1).onClick(this::handleSave).build();
+
+        ingredientSlots.clear();
+        for(int i=0;i<inputSlots();i++) {
+            int index=i;
+            var choice=new RecipeItemChoice(left+12+(i%3)*22,top+30+(i/3)*22,ItemStack.EMPTY,guide("add_material"),
+                    ()->openItemSelectorForSlot(index,menu().inputContainer,true));
+            ingredientSlots.add(choice);
+            ui.add(choice);
         }
-
-        // The side buttons (Back, shaped/shapeless, Save) are one column of Back-width buttons beside the GUI.
-        int bW = 40;
-        int bH = 20;
-        int sp = 4;
-        int x = leftPos() - bW - 6;
-        int y = topPos() + 5;
-
-        // 原 HighZButton/HighZToggleButton → layer(1) / Former HighZButton/HighZToggleButton → layer(1).
-        ui.button(x, y, 40)
-                .text(KineticI18n.translatable("gui.contentstudio.recipe.recipehud.back"))
-                .layer(1)
-                .onClick(this::returnFromRecipeEditor)
-                .build();
-        y += bH + sp;
-
-        if (menu().type == RecipeRegistry.EditorType.CRAFTING) {
-            ui.toggle(x, y, bW)
-                    .value(isShapeless)
-                    .labels(
-                            KineticI18n.translatable("gui.contentstudio.recipe.recipehud.mode.shapeless"),
-                            KineticI18n.translatable("gui.contentstudio.recipe.recipehud.mode.shaped")
-                    )
-                    .layer(1)
-                    .onChange(value -> isShapeless = value)
-                    .build();
-            y += bH + sp;
-        }
-
-        saveButton = ui.button(x, y, 40)
-                .text(KineticI18n.translatable("gui.contentstudio.recipe.recipehud.save_deferred"))
-                .layer(1)
-                .onClick(this::handleSave)
-                .build();
-
-        int outputSlotX;
-        int outputSlotY;
-        switch (menu().type) {
-            case CRAFTING -> { outputSlotX = 124; outputSlotY = 35; }
-            case SMITHING -> { outputSlotX = 98; outputSlotY = 48; }
-            case STONECUTTER -> { outputSlotX = 143; outputSlotY = 33; }
-            default -> { outputSlotX = 116; outputSlotY = 35; }
-        }
-
-        boxX = leftPos() + outputSlotX;
-        boxY = topPos() + outputSlotY - 18;
-
-        if (countInput != null) {
-            draftCountText = countInput.textValue();
-        }
-
-        countInput = ui.numberField(boxX + (OUTPUT_SLOT_SIZE - COUNT_INPUT_WIDTH) / 2, boxY, COUNT_INPUT_WIDTH, NumberType.INT)
-                .allowNegative(false)
-                .range(1, 64)
-                .build();
+        productSlot=new RecipeItemChoice(right+12,top+30,ItemStack.EMPTY,guide("select_product"),
+                ()->openItemSelectorForSlot(0,menu().outputContainer,false));
+        ui.add(productSlot);
+        if(countInput!=null)draftCountText=countInput.textValue();
+        ui.button(right+12,top+78,20).text(Component.literal("−")).layer(1).onClick(()->stepCount(-1)).build();
+        countInput=ui.numberField(right+36,top+78,56,NumberType.INT).allowNegative(false).range(1,64).build();
         countInput.limitTextLength(3);
         countInput.setTextValue(draftCountText);
         countInput.setDefaultText(loadedCountText);
-        countInput.onTextChange(value -> draftCountText = value);
+        countInput.onTextChange(value->{draftCountText=value;refreshGuide(false);});
+        ui.button(right+96,top+78,20).text(Component.literal("+")).layer(1).onClick(()->stepCount(1)).build();
+        if(menu().type==RecipeRegistry.EditorType.CRAFTING) {
+            ui.toggle(right+12,top+124,SIDE_WIDTH-24).value(isShapeless)
+                    .labels(KineticI18n.translatable("gui.contentstudio.recipe.recipehud.mode.shapeless"),
+                            KineticI18n.translatable("gui.contentstudio.recipe.recipehud.mode.shaped"))
+                    .layer(1).onChange(value->{isShapeless=value;refreshGuide(true);}).build();
+        }
+        refreshGuide(true);
     }
 
-    private Component getModeText() {
-        return isShapeless
-                ? KineticI18n.translatable("gui.contentstudio.recipe.recipehud.mode.shapeless")
-                : KineticI18n.translatable("gui.contentstudio.recipe.recipehud.mode.shaped");
+    private void stepCount(int amount) {
+        Integer current=countInput.getIntValue();
+        countInput.setTextValue(Integer.toString(Math.max(1,Math.min(64,(current==null?1:current)+amount))));
+    }
+
+    @Override protected void onTick() {
+        if(pendingRecipe!=null && System.nanoTime()>=retryAt) {
+            pendingRecipe=null;
+            refreshGuide(true);
+        } else refreshGuide(false);
+    }
+
+    private void refreshGuide(boolean force) {
+        if(countInput==null || productSlot==null || saveButton==null)return;
+        boolean changed=force || !countInput.textValue().equals(observedCount);
+        for(int i=0;i<inputSlots();i++) {
+            var stack=menu().inputContainer.getItem(i);
+            if(observed[i]!=stack){observed[i]=stack;changed=true;}
+        }
+        var out=menu().outputContainer.getItem(0);
+        Integer quantity=countInput.getIntValue();
+        if(!out.isEmpty() && quantity!=null && quantity>=1 && quantity<=64 && out.getCount()!=quantity) {
+            out=out.copy();
+            out.setCount(quantity);
+            menu().outputContainer.setItem(0,out);
+        }
+        if(observed[9]!=out){observed[9]=out;changed=true;}
+        if(!changed)return;
+        observedCount=countInput.textValue();
+        occupied=0;
+        for(int i=0;i<inputSlots();i++) {
+            ItemStack stack=observed[i];
+            var name=guide("add_material");
+            if(!stack.isEmpty()) {
+                occupied |= 1<<i;
+                String tag=ingredientTag(stack);
+                name=stack.getHoverName();
+                if(!tag.isEmpty()) {
+                    var choices=tagPreview(tag);
+                    name=RecipeIngredientNames.tag(tag,choices);
+                    if(!choices.isEmpty())stack=choices.get(0);
+                }
+            }
+            Component hint=guide("slot",i+1,name);
+            if(menu().type==RecipeRegistry.EditorType.SMITHING) {
+                String role=switch(i) {case 0 -> "template"; case 1 -> "base"; default -> "addition";};
+                hint=NativeRecipeBrowserPage.tr("field."+role).copy().append("\n").append(name);
+            }
+            if(!stack.isEmpty())hint=hint.copy().append("\n").append(guide("slot_actions"));
+            ingredientSlots.get(i).setItem(stack,hint);
+        }
+        productSlot.setItem(out,out.isEmpty()?guide("select_product"):out.getHoverName().copy().append("\n").append(guide("slot_actions")));
+        issue=RecipeRequirements.issue(menu().type,occupied,!out.isEmpty(),quantity,containsInvalidPlaceholder());
+        unchanged=savedRecipe!=null && issue.isEmpty() && savedRecipe.equals(currentRecipe(countInput.getIntValue()));
+        saveButton.setEnabled(issue.isEmpty() && !unchanged && pendingRecipe==null);
+    }
+
+    private StoredRecipe currentRecipe(int count) {
+        var inputs=new ArrayList<ItemStack>();
+        var modes=new ArrayList<Integer>();
+        for(int i=0;i<inputSlots();i++) { inputs.add(menu().inputContainer.getItem(i));modes.add(inputNbtModes[i]); }
+        var output=menu().outputContainer.getItem(0).copy();
+        if(!output.isEmpty())output.setCount(count);
+        return StoredRecipe.of(menu().type.name(),isShapeless,outputUseNbt,inputs,modes,output);
+    }
+
+    /** Saved tag materials may use another item as their display carrier on the server. */
+    private record StoredRecipe(String type,boolean shapeless,boolean outputData,List<CompoundTag> inputs,
+                                List<Integer> modes,CompoundTag output) {
+        static StoredRecipe of(String type,boolean shapeless,boolean outputData,List<ItemStack> inputs,List<Integer> modes,ItemStack output) {
+            List<CompoundTag> values=inputs.stream().map(stack->{
+                String id=ingredientTag(stack);
+                if(id.isEmpty())return saveStack(stack);
+                var value=new CompoundTag();
+                value.putString("ingredient_tag",id);
+                return value;
+            }).toList();
+            return new StoredRecipe(type,shapeless,outputData,values,List.copyOf(modes),saveStack(output));
+        }
+    }
+
+    /** Confirms the exact row that the server read back from disk, including quantity and item data. */
+    public boolean confirmSavedRecords(List<RecipeRecord> records) {
+        if(pendingRecipe==null)return true;
+        for(var record:records) {
+            if(record.invalidConfig || !menu().editUuid.equals(record.uuid))continue;
+            var stored=StoredRecipe.of(record.editorType,record.isShapeless,record.outputUseNbt,record.inputs,record.inputModes,record.output);
+            if(!pendingRecipe.equals(stored))continue;
+            savedRecipe=stored;
+            pendingRecipe=null;
+            if(isAttached())refreshGuide(true);
+            return true;
+        }
+        return false;
+    }
+
+    private Component statusText() {
+        if(pendingRecipe!=null)return guide("saving");
+        if(!issue.isEmpty())return guide(issue);
+        return guide(unchanged?"up_to_date":"ready");
+    }
+
+    public boolean rejectFailedSave(Component message) {
+        if(pendingRecipe==null || !(message.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text))return false;
+        if(!java.util.Set.of("gui.contentstudio.recipe.recipehud.err.save_failed_plain","gui.contentstudio.recipe.recipehud.err.invalid_data",
+                "gui.contentstudio.recipe.recipehud.err.input_empty","gui.contentstudio.recipe.recipehud.err.output_empty").contains(text.getKey()))return false;
+        pendingRecipe=null;
+        if(isAttached())refreshGuide(true);
+        return true;
     }
 
     private void handleItemSelectorResult(KineticSelectors.ItemSelection selection, int slotIdx, Container container, boolean allowTag) {
+        if(selection==null)return;
         if (selection.isTag()) {
             if (!allowTag) return;
             String tagId = "#" + selection.value();
-            ItemStack dummy = new ItemStack(Items.PAPER);
+            var members=tagPreview(tagId);
+            ItemStack dummy = members.isEmpty()?new ItemStack(Items.PAPER):members.get(0).copy();
+            dummy.setCount(1);
 //? if >=1.21 {
 /*
             ItemData.updateCustomData(dummy, tag -> tag.putString("kt_tag", tagId));
@@ -253,7 +348,7 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
             container.setItem(slotIdx, dummy);
             return;
         }
-        if (!selection.isItem()) return;
+        if (!selection.isItem()) {showToast(guide("item_or_tag"));return;}
         ItemStack stack = selection.stack().copy();
         container.setItem(slotIdx, stack.isEmpty() || stack.is(Items.AIR) ? ItemStack.EMPTY : stack);
     }
@@ -316,9 +411,14 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
     }
 
     private void openItemSelectorForSlot(int slotIdx, Container container, boolean allowTag) {
-        KineticSelectors.openItemSelector(
-                selection -> handleItemSelectorResult(selection, slotIdx, container, allowTag)
-        );
+        if(allowTag)KineticSelectors.openItemSelector(selection->handleItemSelectorResult(selection,slotIdx,container,true));
+        else KineticSelectors.openItemSelectorWithOptions(KineticSelectors.ItemSelectorOptions.itemsOnly(null,List.of(),stack->!stack.isEmpty()),
+                selection->handleItemSelectorResult(selection,slotIdx,container,false));
+    }
+
+    private List<KineticOverlays.MenuItem> slotMenu(int slotIdx,Container container) {
+        return List.of(KineticOverlays.MenuItem.action(guide("choose_item"),()->openItemSelectorForSlot(slotIdx,container,container==menu().inputContainer)),
+                KineticOverlays.MenuItem.danger(guide("remove_item"),()->container.setItem(slotIdx,ItemStack.EMPTY)));
     }
 
     @Override
@@ -326,9 +426,26 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
         // 原 containerMouseClicked 在槽位与控件之前处理 / The old containerMouseClicked ran before slots and controls.
         double mouseX = input.x();
         double mouseY = input.y();
+        if(input.isRight()) {
+            for(int i=0;i<ingredientSlots.size();i++) {
+                if(ingredientSlots.get(i).contains(mouseX,mouseY) && !menu().inputContainer.getItem(i).isEmpty()) {
+                    openContextMenu(mouseX,mouseY,slotMenu(i,menu().inputContainer),180);
+                    return true;
+                }
+            }
+            if(productSlot!=null && productSlot.contains(mouseX,mouseY) && !menu().outputContainer.getItem(0).isEmpty()) {
+                openContextMenu(mouseX,mouseY,slotMenu(0,menu().outputContainer),180);
+                return true;
+            }
+        }
         Slot hoveredSlot = hoveredSlot();
         boolean editableSlot = hoveredSlot != null && (hoveredSlot.container == menu().inputContainer
                 || hoveredSlot.container == menu().outputContainer);
+        if(input.isRight() && editableSlot && hoveredSlot.hasItem() && menu().getCarried().isEmpty()
+                && (KineticClientRuntime.shiftModifierDown() || !ingredientTag(hoveredSlot.getItem()).isEmpty())) {
+            openContextMenu(mouseX,mouseY,slotMenu(hoveredSlot.getContainerSlot(),hoveredSlot.container),180);
+            return true;
+        }
         if (countInput != null) {
             if (countInput.contains(mouseX, mouseY)) {
                 focus(countInput);
@@ -366,6 +483,7 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
                             ItemStack updated = ItemData.compile(itemId, saved);
                             updated.setCount(stack.getCount());
                             container.setItem(slotIdx, updated);
+                            refreshGuide(true);
                             showToast("msg.contentstudio.recipe.saved");
                         } catch (IllegalArgumentException ignored) {
                         }
@@ -383,6 +501,7 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
                                 stack.setTag(net.minecraft.nbt.TagParser.parseTag(savedNbt));
                             }
                             container.setItem(slotIdx, stack);
+                            refreshGuide(true);
                             showToast("msg.contentstudio.recipe.saved");
                         } catch (Exception ignored) {
                         }
@@ -394,16 +513,9 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
             }
         }
 
-        // 左键空槽：打开物品搜索（输入槽支持返回#tag，输出槽只返回物品）
-        if (input.isLeft() && hoveredSlot != null && !hoveredSlot.hasItem() && menu().getCarried().isEmpty()) {
-            if (editableSlot) {
-                int slotIdx = hoveredSlot.getContainerSlot();
-                Container container = hoveredSlot.container;
-                boolean isInput = hoveredSlot.container == menu().inputContainer;
-
-                openItemSelectorForSlot(slotIdx, container, isInput);
-                return true;
-            }
+        if (input.isLeft() && editableSlot && menu().getCarried().isEmpty()) {
+            openItemSelectorForSlot(hoveredSlot.getContainerSlot(),hoveredSlot.container,hoveredSlot.container==menu().inputContainer);
+            return true;
         }
 
         // 右键输入槽有物品：切换NBT匹配模式（tag物品不可切换）
@@ -418,9 +530,11 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
                 if (stack.getTag() != null && stack.hasTag() && stack.getTag().contains("kt_tag")) return true;
 //?}
                 inputNbtModes[slotIdx] = (inputNbtModes[slotIdx] + 1) % 3;
+                refreshGuide(true);
                 return true;
             } else if (hoveredSlot.container == menu().outputContainer) {
                 if (menu().type != RecipeRegistry.EditorType.SMITHING) outputUseNbt = !outputUseNbt;
+                refreshGuide(true);
                 return true;
             }
         }
@@ -464,7 +578,8 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
 *///?} else {
                 if (stack.getTag() != null && stack.hasTag() && stack.getTag().contains("kt_tag")) {
 //?}
-                    cleaned.add(stack.getHoverName());
+                    String tag=ingredientTag(stack);
+                    cleaned.add(RecipeIngredientNames.tag(tag,tagPreview(tag)));
                     cleaned.add(KineticI18n.translatable("gui.contentstudio.recipe.recipehud.tooltip.lclick_remove.tag.colored"));
                     return cleaned;
                 }
@@ -500,43 +615,24 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
     }
 
     private void handleSave() {
-        if (containsInvalidPlaceholder()) {
-            showToast("gui.contentstudio.recipe.recipehud.err.invalid_placeholder");
-            return;
-        }
+        refreshGuide(true);
+        if(!saveButton.isEnabled()){showToast(statusText());return;}
         ItemStack originalOut = menu().outputContainer.getItem(0);
-        if (originalOut.isEmpty()) {
-            showToast("gui.contentstudio.recipe.recipehud.err.output_empty");
-            return;
-        }
-        Integer countValue =
-                countInput.getIntValue();
-
-        if (countValue == null) {
-            showToast(
-                    "msg.contentstudio.recipe.invalid_number"
-            );
-            return;
-        }
-
-        int count = countValue;
+        int count = countInput.getIntValue();
         ItemStack outStack = originalOut.copy();
         outStack.setCount(count);
         List<ItemStack> inputs = new ArrayList<>();
         List<Integer> modes = new ArrayList<>();
-        int inputCount = (menu().type == RecipeRegistry.EditorType.CRAFTING) ?
-                9 : ((menu().type == RecipeRegistry.EditorType.SMITHING) ? 3 : 1);
+        int inputCount = inputSlots();
         for (int i = 0; i < inputCount; i++) {
             inputs.add(menu().inputContainer.getItem(i));
             modes.add(inputNbtModes[i]);
         }
-        if (menu().type != RecipeRegistry.EditorType.CRAFTING || isShapeless) {
-            if (inputs.stream().allMatch(ItemStack::isEmpty)) {
-                showToast("gui.contentstudio.recipe.recipehud.err.input_empty");
-                return;
-            }
-        }
         String uuidToSend = menu().editUuid == null ? "" : menu().editUuid;
+        pendingRecipe=StoredRecipe.of(menu().type.name(),isShapeless,outputUseNbt,inputs,modes,outStack);
+        retryAt=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        dev.xyat.contentstudio.recipe.network.RecipeNetworkClient.trackSave(this);
+        refreshGuide(true);
         RecipeNetwork.sendRecipeChange(new RecipeChangePacket(uuidToSend, menu().editConfigIndex, menu().type.name(), isShapeless, modes, menu().type != RecipeRegistry.EditorType.SMITHING && outputUseNbt, 0, inputs, outStack));
         RecipeEditSessionState.markPendingRecipeApply();
         draftCountText = countInput.textValue();
@@ -559,7 +655,20 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
 
     @Override
     protected void renderContainerBackground(KineticGraphics g, int mouseX, int mouseY, float partialTick) {
-        KineticTheme.panel(g, 0, 0, width(), height());
+        KineticTheme.canvasBackground(g,width(),height());
+        int left=leftCard(),right=rightCard(),top=cardTop();
+        var palette=KineticTheme.current();
+        g.scrollingText(menu().type.getTitle(),77,15,width()-200,palette.text(),false);
+        KineticTheme.separator(g,12,36,width()-24);
+        g.scrollingText(statusText(),left,45,width()-2*left,palette.text(),false);
+        boolean crafting=menu().type==RecipeRegistry.EditorType.CRAFTING;
+        KineticTheme.panel(g,left,top,SIDE_WIDTH,crafting?104:62);
+        KineticTheme.panel(g,right,top,SIDE_WIDTH,crafting?152:106);
+        g.scrollingText(guide("materials",Integer.bitCount(occupied)),left+12,top+12,SIDE_WIDTH-24,palette.text(),false);
+        g.scrollingText(guide("product"),right+12,top+12,SIDE_WIDTH-24,palette.text(),false);
+        g.scrollingText(guide("quantity"),right+12,top+63,SIDE_WIDTH-24,palette.mutedText(),false);
+        if(crafting)g.scrollingText(guide("layout"),right+12,top+109,SIDE_WIDTH-24,palette.mutedText(),false);
+        g.scrollingText(guide("preview"),leftPos(),topPos()-15,imageWidth(),palette.mutedText(),false);
         KineticTexture t = switch (menu().type) {
             case CRAFTING -> CRAFTING_BG;
             case SMITHING -> SMITHING_BG;
@@ -567,9 +676,6 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
             default -> FURNACE_BG;
         };
         g.texture(t, leftPos(), topPos(), 0, 0, imageWidth(), imageHeight());
-        int countInputFrameWidth = COUNT_INPUT_WIDTH + COUNT_INPUT_FRAME_PADDING * 2;
-        int countInputFrameX = boxX + (OUTPUT_SLOT_SIZE - countInputFrameWidth) / 2;
-        KineticTheme.panelAlt(g, countInputFrameX, boxY, countInputFrameWidth, 12);
     }
 
     /**
@@ -580,7 +686,7 @@ public class RecipePage extends KineticContainerPage<UniversalRecipeMenu> {
     @Override
     protected void renderTooltips(int mouseX, int mouseY) {
         if (saveButton != null && saveButton.contains(mouseX, mouseY)) {
-            showTooltip(List.of(KineticI18n.translatable("gui.contentstudio.recipe.recipehud.tooltip.save_deferred")));
+            showTooltip(List.of(statusText()));
             return;
         }
 

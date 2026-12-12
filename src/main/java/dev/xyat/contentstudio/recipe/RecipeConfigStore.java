@@ -109,6 +109,19 @@ public final class RecipeConfigStore {
     }
 
     public static synchronized Snapshot load(ResourceManager resourceManager) throws IOException {
+        try {
+            return parseSnapshot(readResourceRoot(resourceManager));
+        } catch (RuntimeException invalid) {
+            throw new IOException("Failed to parse recipe datapack resource " + DATAPACK_RESOURCE, invalid);
+        }
+    }
+
+    //? if >=26.1 {
+    /*static synchronized List<RemovalEntry> loadRemovalRules(ResourceManager resources) throws IOException {
+        return RemovalConfigCodec.readRemovals(readResourceRoot(resources));
+    }
+    *///?}
+    private static JsonObject readResourceRoot(ResourceManager resourceManager) throws IOException {
         if (resourceManager == null) {
             throw new IOException("Recipe datapack resource manager is unavailable");
         }
@@ -125,7 +138,7 @@ public final class RecipeConfigStore {
                 }
             }
             if(!found)throw new IOException("Missing recipe datapack resource " + DATAPACK_RESOURCE);
-            return parseSnapshot(root);
+            return root;
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
@@ -189,6 +202,15 @@ public final class RecipeConfigStore {
         }
         recipes.set(configIndex, writeRecipe(record));
         root.add("recipes", recipes);
+        writeRootAtomic(root);
+    }
+
+    /** A new editor keeps its UUID on subsequent saves, even before the server syncs its file index. */
+    static synchronized void saveDraft(RecipeRecord record) throws IOException {
+        JsonObject root=readRootRequired();
+        JsonArray entries=root.has("recipes")?root.getAsJsonArray("recipes"):new JsonArray();
+        RecipeDraftRows.replaceOrAppend(entries,writeRecipe(record));
+        root.add("recipes",entries);
         writeRootAtomic(root);
     }
 

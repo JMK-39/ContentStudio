@@ -71,6 +71,7 @@ public final class RecipeMemoryManager {
     private static final Map<RecipeManager, HolderLookup.Provider> RELOAD_REGISTRIES = new java.util.WeakHashMap<>();
     private static final Map<RecipeManager, Long> CATALOG_VERSIONS = new java.util.WeakHashMap<>();
     private static final Map<RecipeManager, ICondition.IContext> RELOAD_CONDITIONS = new java.util.WeakHashMap<>();
+    private static final Map<RecipeManager, ResourceManager> PENDING_RESOURCES = new java.util.WeakHashMap<>();
     // The recipe manager reading datapack recipes on this thread; its recipe JSON arrives in ModifyRecipeJsonsEvent.
     private static final ThreadLocal<RecipeScan> SCAN = new ThreadLocal<>();
     private static final Map<RecipeManager, ConditionalOps<JsonElement>> NATIVE_OPS = new java.util.WeakHashMap<>();
@@ -259,16 +260,15 @@ public final class RecipeMemoryManager {
             RELOAD_CONDITIONS.put(manager, conditionContext);
             NATIVE_OPS.put(manager, conditions);
         }
-        final RecipeConfigStore.Snapshot snapshot;
+        List<RemovalEntry> rules;
         try {
-            snapshot = RecipeConfigStore.load(resources, registries, conditionContext);
+            rules = RecipeConfigStore.loadRemovalRules(resources);
         } catch (Exception e) {
             LOGGER.error("Cannot read recipe removal rules; leaving original datapack recipes unchanged", e);
             publishCatalog(manager, OriginalRecipeCatalog.empty());
             return;
         }
 
-        List<RemovalEntry> rules = snapshot.removals();
         List<RemovalEntry> cleaned = RemovalRulePruner.removeMissingOutputItems(rules,
                 KineticRegistries.items()::contains);
         if (cleaned.size() != rules.size()) {
@@ -401,25 +401,28 @@ public final class RecipeMemoryManager {
     }
 
     private record DatapackRecipeReloadListener(RecipeManager recipeManager) implements ResourceManagerReloadListener {
-
         @Override
         public void onResourceManagerReload(@Nonnull ResourceManager resourceManager) {
-            try {
-                HolderLookup.Provider registries;
-                ICondition.IContext conditions;
-                synchronized (RecipeMemoryManager.class) {
-                    registries = RELOAD_REGISTRIES.get(recipeManager);
-                    conditions = RELOAD_CONDITIONS.get(recipeManager);
-                }
-                RecipeConfigStore.Snapshot snapshot = RecipeConfigStore.load(resourceManager, registries, conditions);
-                applySnapshot(recipeManager, snapshot, resourceManager);
-            } catch (Exception e) {
-                LOGGER.error(
-                        "Failed to load RecipeModule datapack resource {}; keeping recipes loaded by Minecraft unchanged",
-                        RecipeConfigStore.DATAPACK_RESOURCE,
-                        e
-                );
-            }
+            synchronized (RecipeMemoryManager.class) { PENDING_RESOURCES.put(recipeManager, resourceManager); }
+        }
+    }
+
+    // 26.1 binds item components after resource listeners, immediately before it finalizes recipe displays.
+    public static void applyAfterComponentBinding(RecipeManager manager) {
+        ResourceManager resources;
+        HolderLookup.Provider registries;
+        ICondition.IContext conditions;
+        synchronized (RecipeMemoryManager.class) {
+            resources = PENDING_RESOURCES.remove(manager);
+            registries = RELOAD_REGISTRIES.get(manager);
+            conditions = RELOAD_CONDITIONS.get(manager);
+        }
+        if (resources == null) return;
+        try {
+            applySnapshot(manager, RecipeConfigStore.load(resources, registries, conditions), resources);
+        } catch (Exception e) {
+            LOGGER.error("Failed to load RecipeModule datapack resource {}; keeping recipes loaded by Minecraft unchanged",
+                    RecipeConfigStore.DATAPACK_RESOURCE, e);
         }
     }
 

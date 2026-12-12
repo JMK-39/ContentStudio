@@ -52,6 +52,11 @@ public final class OriginalRecipeCatalog {
         return new OriginalRecipeCatalog(Map.of(), Map.of(), java.util.Set.of());
     }
 
+    public JsonElement source(ResourceLocation id) {
+        var json = sources.get(id);
+        return json == null ? null : json.deepCopy();
+    }
+
     public Map<ResourceLocation, JsonElement> sources() {
         Map<ResourceLocation, JsonElement> copy = new LinkedHashMap<>();
         sources.forEach((id, json) -> copy.put(id, json.deepCopy()));
@@ -137,6 +142,11 @@ public final class OriginalRecipeCatalog {
 
     public static OriginalRecipeCatalog empty() {
         return new OriginalRecipeCatalog(Map.of(), Map.of(), java.util.Set.of());
+    }
+
+    public JsonElement source(ResourceLocation id) {
+        var json = sources.get(id);
+        return json == null ? null : json.deepCopy();
     }
 
     public Map<ResourceLocation, JsonElement> sources() {

@@ -16,7 +16,8 @@ Open a Create milling recipe and click its output slot. Keep the same item, chan
 [Editor guide](https://github.com/JMK-39/ContentStudio/wiki/Recipes)
 
 - Recipe creation, removal rules, previews, and an impact list.
-- Search mod/workstation entries and edit third-party recipes directly on their JEI layouts, preserving native data. Without JEI, Vanilla remains visual, third-party editing entries are hidden, and saved recipes keep loading.
+- Find a workstation by name and edit recipes on its JEI layout. The vanilla editors and the dedicated TaCZ workbench editor can also open without JEI.
+- For TaCZ, open **Recipe Manager → New TaCZ recipe**. Click an ingredient slot on the left to choose a material, and click the output slot on the right to choose what it makes. Hover over a slot for details. Set the quantities, check which workbenches list it, then save and leave the editor to craft it.
 - Choose a registered third-party type and a template to create an independent recipe under a new ID; filter saved recipes by mod.
 - Entity, block, and container loot; villager and wandering-trader offers.
 - Trade-source selection, validation and resumable editing drafts.
@@ -54,7 +55,8 @@ Content Studio 面向整合包作者与服务器管理员，提供配方、战�
 [编辑器使用指南](https://github.com/JMK-39/ContentStudio/wiki/%E6%96%B0%E5%A2%9E%E4%B8%8E%E7%A7%BB%E9%99%A4%E9%85%8D%E6%96%B9)
 
 - 配方创建、移除规则、预览与影响列表。
-- 按模组与工作台搜索入口，在 JEI 原生布局上直接编辑第三方配方并保留专有字段。未安装 JEI 时，原版仍可视化编辑，隐藏第三方编辑入口，已保存配方继续加载。
+- 按名称搜索模组与工作台，在 JEI 工位布局上点选编辑。原版编辑器和 TaCZ 工作台专用编辑器也可独立于 JEI 使用。
+- 打开 **配方管理器 → 新建 TaCZ 配方**，点左侧物品槽选材料，点右侧物品槽选成品。把鼠标移到图标上可看名称和说明。调好用量、产量后，页面会列出可以制作的工作台，保存并退出编辑器即可前往合成。
 - 选择第三方模组已注册的类型与模板，以新 ID 创建独立配方；已保存配方支持按模组筛选。
 - 实体、方块和容器战利品，以及村民和流浪商人交易。
 - 交易来源选择、校验与可恢复的编辑草稿。

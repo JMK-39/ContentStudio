@@ -834,13 +834,19 @@ public final class GuiLongTextValidation {
         static void interruptedBrowserRoundTrip()throws Exception {
             var browser=new NativeRecipeBrowserPage();set(browser,"query","fixture-search");KineticGui.open(browser);
             long firstRequest=expectedRecipeSequence();
+            var input=Minecraft.getInstance().screen.children().stream()
+                    .filter(dev.xyat.kineticcore.api.client.gui.widget.KineticTextField.class::isInstance)
+                    .map(dev.xyat.kineticcore.api.client.gui.widget.KineticTextField.class::cast).findFirst().orElseThrow();
+            input.setTextValue("typing-before-reply");
             var first=listBatch(0,0);deliverRecipe(firstRequest,first);
+            require(Minecraft.getInstance().screen.children().stream().anyMatch(control->control==input)
+                    && input.textValue().equals("typing-before-reply"),"the initial list response preserves the active input and its text");
             long interruptedRequest=expectedRecipeSequence();
-            var grid=(dev.xyat.kineticcore.api.client.gui.widget.list.KineticItemGrid)field(browser,"grid");
-            grid.setScrollOffset(2);
+            var cards=field(browser,"recipeList");
+            var scrollTo=cards.getClass().getDeclaredMethod("setScrollOffset",int.class);scrollTo.setAccessible(true);scrollTo.invoke(cards,2);
             for(var child:Minecraft.getInstance().screen.children())if(child instanceof dev.xyat.kineticcore.api.client.gui.widget.KineticTextField text)
                 text.setTextValue("unsent-draft-query");
-            LootDensity.clickPage(17,37);
+            LootDensity.clickPage(18,70);
             long openRequest=expectedRecipeSequence();
             require(openRequest!=interruptedRequest,"clicking a loaded row sends its own open request");
             deliverRecipe(interruptedRequest,listBatch(1,400));
@@ -855,17 +861,17 @@ public final class GuiLongTextValidation {
             long resumedRequest=expectedRecipeSequence();
             require(resumedRequest!=openRequest,"returning before the final batch resumes loading");
             require(((com.google.gson.JsonArray)field(browser,"rows")).size()==400,"resuming retains the first batch");
-            require(((dev.xyat.kineticcore.api.client.gui.widget.list.KineticItemGrid)field(browser,"grid")).scrollOffset()==2
+            require(((Number)invoke(field(browser,"recipeList"),"scrollOffset")).intValue()==2
                     && field(browser,"query").equals("unsent-draft-query"),"Back retains the scroll row and unsubmitted search text");
             deliverRecipe(openRequest,body);
             require(KineticGui.currentPage()==browser,"late open reply cannot reopen the abandoned child");
             deliverRecipe(resumedRequest,listBatch(1,400));
             require(((com.google.gson.JsonArray)field(browser,"rows")).size()==800
-                    && ((dev.xyat.kineticcore.api.client.gui.widget.list.KineticItemGrid)field(browser,"grid")).items().size()==800,
+                    && ((Number)field(field(browser,"recipeList"),"count")).intValue()==800,
                     "the resumed batch completes the full grid without restarting or duplicating the first batch");
-            require(((dev.xyat.kineticcore.api.client.gui.widget.list.KineticItemGrid)field(browser,"grid")).scrollOffset()==2,
+            require(((Number)invoke(field(browser,"recipeList"),"scrollOffset")).intValue()==2,
                     "appending the final batch retains the restored scroll row");
-            LootDensity.clickPage(17,37);deliverRecipe(expectedRecipeSequence(),body);
+            LootDensity.clickPage(18,70);deliverRecipe(expectedRecipeSequence(),body);
             var editor=KineticGui.currentPage();
             require(editor instanceof NativeRecipeEditorPage,"the second round trip opens its real editor");
             deliverEditorReply(editor,true,body); // Successful Save reply refreshes the hidden parent; no Save packet is sent.
@@ -881,9 +887,9 @@ public final class GuiLongTextValidation {
             require(((com.google.gson.JsonArray)field(browser,"rows")).size()==400,"the preempted hidden batch remains stale after Back");
             deliverRecipe(resumedRequest,listBatch(1,400));
             require(((com.google.gson.JsonArray)field(browser,"rows")).size()==800
-                    && ((dev.xyat.kineticcore.api.client.gui.widget.list.KineticItemGrid)field(browser,"grid")).scrollOffset()==2,
+                    && ((Number)invoke(field(browser,"recipeList"),"scrollOffset")).intValue()==2,
                     "the hidden refresh completes with the original scroll row after editor failure");
-            LootDensity.clickPage(17,37);deliverRecipe(expectedRecipeSequence(),body);editor=KineticGui.currentPage();
+            LootDensity.clickPage(18,70);deliverRecipe(expectedRecipeSequence(),body);editor=KineticGui.currentPage();
             deliverEditorReply(editor,true,body);
             deliverRecipe(expectedRecipeSequence(),listBatch(0,0));deliverRecipe(expectedRecipeSequence(),listBatch(1,400));
             long hiddenCompleted=expectedRecipeSequence();editor.close();
@@ -898,7 +904,7 @@ public final class GuiLongTextValidation {
             require(restarted!=beforeShrink,"a server-clamped batch after catalog shrink starts a fresh list request");
             deliverRecipe(restarted,smaller);
             require(((com.google.gson.JsonArray)field(browser,"rows")).size()==400
-                    && ((dev.xyat.kineticcore.api.client.gui.widget.list.KineticItemGrid)field(browser,"grid")).items().size()==400,
+                    && ((Number)field(field(browser,"recipeList"),"count")).intValue()==400,
                     "catalog reset replaces the old chain without appending duplicate batches");
             checks.add(phase+":browser-interrupted-batch-open-back-completes");
             LOG.info("CONTENT_BROWSER_BATCH_RESUME_PASS initial=400 completed=800 scroll=2 staleListIgnored=true staleOpenIgnored=true hiddenRefreshFailureRecovered=true hiddenCompleteNotRepeated=true catalogShrinkReset=400");
@@ -935,8 +941,9 @@ public final class GuiLongTextValidation {
             var current=KineticGui.currentPage();
             if(page==26||page==41) {
                 var menu=field(current,page==26?"stations":"menu");
-                require(((Number)field(menu,"x")).intValue()==4&&((Number)field(menu,"w")).intValue()==632,"station cards use the full width with four-point outer margins");
-                require(((Number)field(menu,"h")).intValue()>=(page==26?248:294),"moving the footer to the top provides additional complete entry rows");
+                int expectedX=page==26?8:4;
+                require(((Number)field(menu,"x")).intValue()==expectedX&&((Number)field(menu,"w")).intValue()==640-2*expectedX,"station cards span the usable canvas");
+                require(((Number)field(menu,"h")).intValue()>=(page==26?228:294),"workstations have room for multiple complete rows");
                 var method=menu.getClass().getDeclaredMethod("modLabel",String.class);method.setAccessible(true);
                 if(phase==3) {
                     require(((Component)method.invoke(null,"create")).getString().equals("机械动力"),"Create entry uses its Chinese label");
@@ -952,12 +959,12 @@ public final class GuiLongTextValidation {
                 LOG.info("CONTENT_STATION_LAYOUT_PASS phase={} page={} fullWidth=true headerActions=true localizedSearch=true",phase,page);
             }
             if(page==36) {
-                var grid=(dev.xyat.kineticcore.api.client.gui.widget.list.KineticItemGrid)field(current,"grid");
-                require(grid.columns()==26 && grid.visibleRows()==13,"browser displays 26 columns and 13 complete compact rows");
-                require(grid.itemAt(17,37)==0 && grid.itemAt(617,325)==337,"first and last visible slots retain their recipe indexes");
-                require(grid.itemAt(28,37)==-1 && grid.itemAt(634,37)==-1 && grid.itemAt(17,340)==-1,"slot gaps, scrollbar and footer do not open recipes");
-                for(var child:Minecraft.getInstance().screen.children())if(child instanceof dev.xyat.kineticcore.api.client.gui.widget.KineticControl control && control!=grid)
-                    require(control.controlY()==4 && control.controlX()>=4 && control.controlX()+control.controlWidth()<=636,"all browser filters/actions share the safe top row");
+                var cards=field(current,"recipeList");
+                var hit=cards.getClass().getDeclaredMethod("itemAt",double.class,double.class);hit.setAccessible(true);
+                require((int)hit.invoke(cards,18d,70d)==0 && (int)hit.invoke(cards,440d,104d)==5,"named cards open the correct recipe across rows and columns");
+                require((int)hit.invoke(cards,212d,70d)==-1 && (int)hit.invoke(cards,631d,70d)==-1 && (int)hit.invoke(cards,18d,355d)==-1,"card gaps, scrollbar and outer margins are inert");
+                require(((Number)field(cards,"count")).intValue()==400,"all received recipes are reachable");
+                require(((java.util.Map<?,?>)field(current,"previews")).size()<=96,"offscreen item previews remain bounded");
             }
             if((page==43||page==44) && current instanceof NativeRecipeEditorPage) {
                 var session=field(current,"session");var document=(dev.xyat.contentstudio.recipe.nativeedit.NativeRecipeDocument)field(session,"document");

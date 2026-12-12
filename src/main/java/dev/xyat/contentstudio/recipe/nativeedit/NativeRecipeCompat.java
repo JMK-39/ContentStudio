@@ -18,15 +18,24 @@ public final class NativeRecipeCompat {
     }
     /** TACZ's raw gun/ammo/attachment IDs are not registry item IDs. Use its own optional native result factory. */
     public static ItemStack taczPreview(JsonObject json) {
-        if(!KineticPlatform.isModLoaded("tacz"))return ItemStack.EMPTY;
+        return taczResult(json).stack();
+    }
+
+    /** The same resolved stack and workbench tab used by TaCZ's own recipe. */
+    public record TaczResult(ItemStack stack,String group) {}
+
+    public static TaczResult taczResult(JsonObject json) {
+        if(!KineticPlatform.isModLoaded("tacz") || !json.has("type"))return new TaczResult(ItemStack.EMPTY,"");
         try {
             Class<?> assets=Class.forName("com.tacz.guns.resource.CommonAssetsManager");
             Class<?> nativeResult=Class.forName("com.tacz.guns.crafting.result.GunSmithTableResult");
             Gson gson=(Gson)assets.getField("GSON").get(null);
             Object result=gson.fromJson(json,nativeResult);
             nativeResult.getMethod("init").invoke(result);
-            return ((ItemStack)result.getClass().getMethod("getResult").invoke(result)).copy();
-        }catch(ReflectiveOperationException | RuntimeException unavailable){return ItemStack.EMPTY;}
+            var stack=((ItemStack)nativeResult.getMethod("getResult").invoke(result)).copy();
+            Object group=nativeResult.getMethod("getGroup").invoke(result);
+            return new TaczResult(stack,group==null?"":group.toString());
+        }catch(ReflectiveOperationException | RuntimeException | LinkageError unavailable){return new TaczResult(ItemStack.EMPTY,"");}
     }
     /** Cuisine base IDs refer to table definitions. Ask the mod's native ingredient collector, never its JEI classes. */
     public static List<ItemStack> cuisineBasePreview(String id) {
