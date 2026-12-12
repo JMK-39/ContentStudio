@@ -291,10 +291,16 @@ public final class GuiLongTextValidation {
                         var query=menu.getClass().getDeclaredField("query");query.setAccessible(true);query.set(menu,mod);invoke(menu,"search");
                         cards=(List<?>)field(menu,"cards");if(cards.size()!=1)throw new AssertionError("Mod search failed: "+mod);
                         ((Runnable)field(cards.get(0),"click")).run();
-                        var child=KineticGui.currentPage();if(!(child instanceof NativeRecipeStationsPage))throw new AssertionError("Mod entry did not open workstation types");
-                        var types=(List<?>)field(field(child,"menu"),"cards");
-                        if(types.isEmpty() || mod.equals("create") && types.size()!=2)throw new AssertionError("Workstation hierarchy missing");
-                        LOG.info("CONTENT_GUI_NATIVE_HIERARCHY_PASS mod={} cards={}",mod,types.size());openPage(page);due=now+1000;return;
+                        var child=KineticGui.currentPage();
+                        if(child instanceof NativeRecipeBrowserPage) {
+                            if(!mod.equals(field(child,"mod")))throw new AssertionError("Wrong mod filter for single workstation");
+                            LOG.info("CONTENT_GUI_NATIVE_HIERARCHY_PASS mod={} direct",mod);
+                        } else if(child instanceof NativeRecipeStationsPage) {
+                            var types=(List<?>)field(field(child,"menu"),"cards");
+                            if(types.size()<2)throw new AssertionError("Unnecessary workstation page");
+                            LOG.info("CONTENT_GUI_NATIVE_HIERARCHY_PASS mod={} cards={}",mod,types.size());
+                        } else throw new AssertionError("Missing workstation destination");
+                        openPage(page);due=now+1000;return;
                     }
                 }
                 capture("start");screenshot=true;due=now+(tagCapture()?1300:phase==4?3400:550);return;

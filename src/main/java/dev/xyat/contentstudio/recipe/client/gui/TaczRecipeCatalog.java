@@ -1,7 +1,6 @@
 package dev.xyat.contentstudio.recipe.client.gui;
 
 import com.google.gson.JsonObject;
-import dev.xyat.contentstudio.recipe.nativeedit.NativeRecipeCompat;
 import dev.xyat.kineticcore.api.resource.KineticResourceIds;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
@@ -9,14 +8,13 @@ import java.util.*;
 
 /** Reads the installed gun packs only while the user is choosing a product or inspecting workbenches. */
 final class TaczRecipeCatalog {
-    record Product(String kind,String id,Component name) {
+    record Product(String kind,String id) {
         JsonObject json() {
             var result=new JsonObject();
             result.addProperty("type",kind);
             result.addProperty("id",id);
             return result;
         }
-        ItemStack preview() { return NativeRecipeCompat.taczPreview(json()); }
     }
     record Tab(String id,Component name,ItemStack icon) {}
     record Bench(String id,Component name,boolean accepts,List<Tab> tabs) {
@@ -24,24 +22,20 @@ final class TaczRecipeCatalog {
     }
     private TaczRecipeCatalog() {}
 
-    static List<Product> products(String kind) {
-        String method=switch(kind) {
-            case "gun" -> "getAllClientGunIndex";
-            case "ammo" -> "getAllClientAmmoIndex";
-            case "attachment" -> "getAllClientAttachmentIndex";
-            default -> throw new IllegalArgumentException("Unknown TaCZ product type");
-        };
-        var result=new ArrayList<Product>();
-        try {
-            for(var entry:entries(method)) {
-                String key=(String)call(entry.getValue(),"getName");
-                String id=entry.getKey().toString();
-                if(id.equals("tacz:empty"))continue;
-                result.add(new Product(kind,id,translated(key,id)));
+    /** Resolve the selected variant once, without enumerating packs or matching transient stack data. */
+    static Product identify(ItemStack stack) {
+        for(String family:List.of("Gun","Ammo","Attachment")) {
+            try {
+                var api=Class.forName("com.tacz.guns.api.item.I"+family);
+                var item=api.getMethod("getI"+family+"OrNull",ItemStack.class).invoke(null,stack);
+                if(item==null)continue;
+                var id=api.getMethod("get"+family+"Id",ItemStack.class).invoke(item,stack);
+                if(id!=null && !"tacz:empty".equals(id.toString()))return new Product(family.toLowerCase(Locale.ROOT),id.toString());
+            } catch(ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                // Unsupported families remain selectable as ordinary stacks.
             }
-        } catch(ReflectiveOperationException | LinkageError | RuntimeException unavailable) { }
-        result.sort(Comparator.comparing((Product p)->p.name().getString()).thenComparing(Product::id));
-        return List.copyOf(result);
+        }
+        return null;
     }
 
     static List<Bench> benches(String recipeId) {

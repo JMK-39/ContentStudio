@@ -113,7 +113,7 @@ public final class TaczRecipeEditorPage extends KineticPage {
                 .onClick(()->send(staleNew?"new_tacz":"save")).build();
         var resultIcon=new RecipeItemChoice(RESULT_X,FIRST_ROW,output.stack(),
                 output.stack().isEmpty()?label("choose_product"):output.stack().getHoverName(),
-                ()->openProduct(false,-1));
+                this::chooseProduct);
         resultIcon.setEnabled(!session.busy);
         ui.add(resultIcon);
         quantity(ui,-1,RESULT_X+33,FIRST_ROW+1,94);
@@ -126,7 +126,7 @@ public final class TaczRecipeEditorPage extends KineticPage {
             var choices=ingredient==null?List.<ItemStack>of():NativeRecipeStacks.read(ingredient);
             ItemStack icon=choices.isEmpty()?ItemStack.EMPTY:choices.get(0);
             Component name=ingredient==null?label("native_ingredient"):RecipeIngredientNames.describe(ingredient,choices);
-            var choice=new RecipeItemChoice(x,y,icon,name,()->materialMenu(index,x,y));
+            var choice=new RecipeItemChoice(x,y,icon,name,()->chooseMaterial(index));
             choice.setEnabled(!session.busy);
             ui.add(choice);
             quantity(ui,index,x+24,y+1,91);
@@ -135,7 +135,7 @@ public final class TaczRecipeEditorPage extends KineticPage {
         }
         if(materials.size()<MATERIAL_LIMIT) {
             int x=materialX(shown), y=materialY(shown);
-            var add=new RecipeItemChoice(x,y,ItemStack.EMPTY,label("add_ingredient"),()->materialMenu(-1,x,y));
+            var add=new RecipeItemChoice(x,y,ItemStack.EMPTY,label("add_ingredient"),()->chooseMaterial(-1));
             add.setEnabled(!session.busy);
             ui.add(add);
         }
@@ -235,24 +235,37 @@ public final class TaczRecipeEditorPage extends KineticPage {
         if(save!=null)save.setEnabled(canSave || staleNew && !session.busy);
     }
 
-    private void openProduct(boolean material,int row) {
-        openChild(new TaczProductPage(material?"gun":TaczRecipeDraft.string(product,"type"),chosen->{
-            ItemStack preview=chosen.preview();
-            if(preview.isEmpty()){KineticOverlays.toast(label("unknown_product"));return;}
-            if(material) {
-                var id=KineticRegistries.items().id(preview.getItem()).toString();
-                setMaterial(row,TaczRecipeDraft.packIngredient(chosen.kind(),chosen.id(),id));
-            } else changeProduct(chosen.json());
-        },material?()->ordinaryMaterial(row):this::ordinaryProduct));
+    private static boolean selectable(ItemStack stack) {
+        if(stack.isEmpty())return false;
+        //? if <1.21 {
+        // Registry defaults for these pack-backed items have no model or usable variant.
+        if(!stack.hasTag()) {
+            var id=KineticRegistries.items().id(stack.getItem());
+            if(id!=null && "tacz".equals(id.getNamespace()))return switch(id.getPath()) {
+                case "modern_kinetic_gun","ammo","attachment","workbench_a","workbench_b","workbench_c" -> false;
+                default -> true;
+            };
+        }
+        //?}
+        return true;
     }
 
-    private void ordinaryProduct() {
-        var options=KineticSelectors.ItemSelectorOptions.itemsOnly(null,List.of(),stack->!stack.isEmpty());
+    private void chooseProduct() {
+        // Select the sidebar category only: a query containing @tacz would hide other mods after switching.
+        var preset=new KineticSelectors.ItemSelectorPreset(KineticSelectors.ItemSource.ALL,
+                KineticSelectors.ItemFilter.NONE,"","mod:tacz","");
+        var options=KineticSelectors.ItemSelectorOptions.itemsOnly(preset,List.of(),TaczRecipeEditorPage::selectable);
         KineticSelectors.openItemSelectorWithOptions(options,selection->{
             if(selection==null || !selection.isItem())return;
+            var stack=selection.stack();
+            var indexed=TaczRecipeCatalog.identify(stack);
+            if(indexed!=null) {
+                changeProduct(indexed.json());
+                return;
+            }
             var next=new JsonObject();
             next.addProperty("type","custom");
-            next.add("item",NativeRecipeStacks.encode(selection.stack()));
+            next.add("item",NativeRecipeStacks.encode(stack));
             changeProduct(next);
         });
     }
@@ -285,14 +298,22 @@ public final class TaczRecipeEditorPage extends KineticPage {
         });
     }
 
-    private void ordinaryMaterial(int row) {
-        KineticSelectors.openItemSelector(selection->{
+    private void chooseMaterial(int row) {
+        var options=KineticSelectors.ItemSelectorOptions.filtered(null,List.of(),TaczRecipeEditorPage::selectable);
+        KineticSelectors.openItemSelectorWithOptions(options,selection->{
             if(selection==null)return;
             if(selection.isMod()){KineticOverlays.toast(label("select_item_tag"));return;}
             var ingredient=new JsonObject();
             if(selection.isTag())ingredient.addProperty("tag",selection.value());
             else if(selection.isItem()) {
-                ingredient=NativeRecipeStacks.encode(selection.stack());
+                var stack=selection.stack();
+                var indexed=TaczRecipeCatalog.identify(stack);
+                if(indexed!=null) {
+                    var item=KineticRegistries.items().id(stack.getItem()).toString();
+                    setMaterial(row,TaczRecipeDraft.packIngredient(indexed.kind(),indexed.id(),item));
+                    return;
+                }
+                ingredient=NativeRecipeStacks.encode(stack);
                 ingredient.remove("count");
                 if(ingredient.has("id"))ingredient.add("item",ingredient.remove("id"));
                 if(ingredient.has("nbt"))ingredient.addProperty("type","forge:nbt");
@@ -343,13 +364,6 @@ public final class TaczRecipeEditorPage extends KineticPage {
         if(!validView){KineticOverlays.toast(label("invalid_view"));return;}
         try { edit.run(); }catch(IllegalArgumentException error){KineticOverlays.toast(tr("invalid"));}
         rebuild();
-    }
-
-    private void materialMenu(int index,int x,int y) {
-        openContextMenu(x,y+19,List.of(
-            KineticOverlays.MenuItem.action(label(index<0?"add_material":"change_material"),()->ordinaryMaterial(index)),
-            KineticOverlays.MenuItem.action(label("pack_material"),()->openProduct(true,index))
-        ),178);
     }
 
     private void more() {

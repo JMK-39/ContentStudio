@@ -8,16 +8,11 @@ import dev.xyat.kineticcore.api.client.gui.theme.KineticTheme;
 import dev.xyat.kineticcore.api.client.gui.ui.KineticUi;
 
 import dev.xyat.contentstudio.recipe.RecipeMenu;
-import dev.xyat.contentstudio.recipe.nativeedit.NativeRecipeClient;
-import dev.xyat.contentstudio.recipe.nativeedit.NativeRecipeNetwork;
-import dev.xyat.contentstudio.recipe.network.RecipeNetwork;
 import dev.xyat.kineticcore.api.runtime.KineticClientRuntime;
 import net.minecraft.network.chat.Component;
 
 public class RecipeHubPage extends KineticContainerPage<RecipeMenu> {
     private final NativeRecipeStationMenu stations=new NativeRecipeStationMenu(this::openChild,this::isAttached,"","",null);
-    private final java.util.function.Consumer<NativeRecipeNetwork.Response> newTaczReply=this::receiveTaczDraft;
-    private boolean openingTacz;
 
     public RecipeHubPage(RecipeMenu recipeMenu, Component title) {
         super(recipeMenu, title);
@@ -43,12 +38,8 @@ public class RecipeHubPage extends KineticContainerPage<RecipeMenu> {
         int x=leftPos()+8, y=topPos();
         ui.button(x+516,y+5,108).text(NativeRecipeBrowserPage.tr("new_recipe"))
                 .onClick(()->openChild(NativeRecipeStationsPage.creation())).build();
-        ui.textField(x,y+36,458).value(stations.query).maxLength(256)
+        ui.textField(x,y+36,624).value(stations.query).maxLength(256)
                 .placeholder(NativeRecipeBrowserPage.tr("station_search")).onChange(stations::searchLive).build();
-        if(dev.xyat.kineticcore.api.runtime.KineticPlatform.isModLoaded("tacz")) {
-            ui.button(x+464,y+36,160).text(NativeRecipeBrowserPage.tr("new_tacz"))
-                    .enabled(!openingTacz).onClick(this::openTaczDraft).build();
-        }
         ui.itemButton(x,y+82,NativeRecipeStationMenu.cardWidth(624),new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.CRAFTING_TABLE))
                 .text(NativeRecipeBrowserPage.tr("vanilla")).onClick(()->openChild(new VanillaRecipeHubPage())).build();
         stations.build(ui,x,y+124,624,228);
@@ -67,23 +58,6 @@ public class RecipeHubPage extends KineticContainerPage<RecipeMenu> {
 
 
     private static final int MANAGE_W = 120;
-
-    private void openTaczDraft() {
-        if(openingTacz)return;
-        openingTacz=true;
-        NativeRecipeClient.expect(NativeRecipeNetwork.request("new_tacz","","","",0,0,"",""),newTaczReply);
-    }
-    private void receiveTaczDraft(NativeRecipeNetwork.Response packet) {
-        openingTacz=false;
-        if(!isOpen())return;
-        var body=com.google.gson.JsonParser.parseString(packet.body()).getAsJsonObject();
-        if(!packet.success()) {NativeRecipeBrowserPage.notifyError(body);rebuild();return;}
-        openChild(NativeRecipeEditorPage.create(body,stations::invalidate));
-    }
-    @Override protected void onRemoved() {
-        openingTacz=false;
-        NativeRecipeClient.cancel(newTaczReply);
-    }
 
     /** The vanilla recipe hub and the three management tabs, for screenshot tools. */
     @Override

@@ -6,8 +6,6 @@ import dev.xyat.kineticcore.api.client.gui.ui.KineticUi;
 import dev.xyat.kineticcore.api.client.gui.render.KineticGraphics;
 import dev.xyat.kineticcore.api.client.gui.theme.KineticTheme;
 import dev.xyat.kineticcore.api.client.gui.input.*;
-import dev.xyat.kineticcore.api.runtime.KineticPlatform;
-import net.minecraft.network.chat.Component;
 import static dev.xyat.contentstudio.recipe.client.gui.NativeRecipeBrowserPage.tr;
 
 public final class NativeRecipeStationsPage extends KineticPage {
@@ -18,7 +16,7 @@ public final class NativeRecipeStationsPage extends KineticPage {
     }
     NativeRecipeStationsPage(String mod,String group,JsonArray rows,boolean creating) {
         super(mod.isEmpty()?tr(creating?"new_recipe":"stations"):NativeRecipeStationMenu.modLabel(mod));
-        setPausesGame(false);menu=new NativeRecipeStationMenu(this::openChild,this::isAttached,mod,group,rows,creating);
+        setPausesGame(false);menu=new NativeRecipeStationMenu(this::openChild,this::isOpen,mod,group,rows,creating);
     }
     public static NativeRecipeStationsPage creation() {return new NativeRecipeStationsPage("","",null,true);}
     @Override protected void build(KineticUi ui) {
@@ -32,6 +30,7 @@ public final class NativeRecipeStationsPage extends KineticPage {
             ui.button(534,4,102).text(tr("all_recipes")).onClick(()->openChild(new NativeRecipeBrowserPage())).build();
         }
     }
+    @Override protected void onRemoved() {menu.cancel();}
     @Override protected void renderBackground(KineticGraphics g,int mx,int my,float pt) {
         KineticTheme.panel(g,0,0,640,360);KineticTheme.separator(g,4,24,632);g.scrollingTextCentered(title(),348,8,180,KineticTheme.current().text(),false);menu.render(g,mx,my);
     }

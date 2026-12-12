@@ -17,7 +17,8 @@ Open a Create milling recipe and click its output slot. Keep the same item, chan
 
 - Recipe creation, removal rules, previews, and an impact list.
 - Find a workstation by name and edit recipes on its JEI layout. The vanilla editors and the dedicated TaCZ workbench editor can also open without JEI.
-- For TaCZ, open **Recipe Manager → New TaCZ recipe**. Click an ingredient slot on the left to choose a material, and click the output slot on the right to choose what it makes. Hover over a slot for details. Set the quantities, check which workbenches list it, then save and leave the editor to craft it.
+- Open **Recipe Manager → New Recipe**, search for `tacz` and click the TaCZ card. A single available workstation opens directly. Pick ingredients on the left and the result on the right.
+- Both **+** slots open the item picker. Choose a material by item, tag or exact pack variant. The result picker starts on `@tacz` with an empty search box. Select another mod in the sidebar to use its items.
 - Choose a registered third-party type and a template to create an independent recipe under a new ID; filter saved recipes by mod.
 - Entity, block, and container loot; villager and wandering-trader offers.
 - Trade-source selection, validation and resumable editing drafts.
@@ -56,7 +57,8 @@ Content Studio 面向整合包作者与服务器管理员，提供配方、战�
 
 - 配方创建、移除规则、预览与影响列表。
 - 按名称搜索模组与工作台，在 JEI 工位布局上点选编辑。原版编辑器和 TaCZ 工作台专用编辑器也可独立于 JEI 使用。
-- 打开 **配方管理器 → 新建 TaCZ 配方**，点左侧物品槽选材料，点右侧物品槽选成品。把鼠标移到图标上可看名称和说明。调好用量、产量后，页面会列出可以制作的工作台，保存并退出编辑器即可前往合成。
+- 打开 **配方管理器 → 新增配方**，搜索 `tacz`，点击**永恒枪械工坊：Zero**。只有一个可用工位时会直接进入。左侧选材料，右侧选成品。
+- 两侧的 **+** 都直接打开物品搜索器。材料可以选物品、标签或指定的枪包型号。成品默认选中左栏的 `@tacz`，搜索框保持空白。点左栏其他模组即可选用它的物品。
 - 选择第三方模组已注册的类型与模板，以新 ID 创建独立配方；已保存配方支持按模组筛选。
 - 实体、方块和容器战利品，以及村民和流浪商人交易。
 - 交易来源选择、校验与可恢复的编辑草稿。

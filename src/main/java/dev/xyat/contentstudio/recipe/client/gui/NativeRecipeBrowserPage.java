@@ -33,7 +33,6 @@ public final class NativeRecipeBrowserPage extends KineticPage {
     private final String serializer;
     private final boolean savedOnly;
     private final boolean creating;
-    private boolean startBlank;
     static final String TACZ_TYPE = "tacz:gun_smith_table_crafting";
     private String mod="";
     // Live search: the list reloads once typing has paused for this long (the server sends it in batches).
@@ -44,11 +43,6 @@ public final class NativeRecipeBrowserPage extends KineticPage {
     public NativeRecipeBrowserPage(String serializer) {this(serializer,false,false);}
     NativeRecipeBrowserPage(String serializer,boolean savedOnly,boolean creating) { super(tr(savedOnly?"saved_recipes":creating?"choose_template":"title"));this.serializer=serializer;this.savedOnly=savedOnly;this.creating=creating;setPausesGame(false); }
     NativeRecipeBrowserPage forMod(String owner) {mod=owner;return this;}
-    static NativeRecipeBrowserPage newTacz() {
-        var page = new NativeRecipeBrowserPage(TACZ_TYPE).forMod("tacz");
-        page.startBlank = true;
-        return page;
-    }
     private boolean taczWorkbench() {
         return TACZ_TYPE.equals(serializer) || serializer.isEmpty() && "tacz".equals(mod);
     }
@@ -73,15 +67,15 @@ public final class NativeRecipeBrowserPage extends KineticPage {
         if(savedOnly)RecipeManagementTabs.build(ui,348,4,288,RecipeManagementTabs.THIRD_PARTY,this);
         if(!savedOnly && !creating) {
             if(taczWorkbench()) {
-                ui.button(500,4,132).text(tr("new_tacz")).onClick(()->send("new_tacz","")).build();
-                ui.button(394,4,102).text(tr("copy_recipe")).onClick(this::chooseTemplate).build();
+                ui.button(508,4,124).text(tr("new_recipe")).onClick(()->send("new_tacz","")).build();
+                ui.button(402,4,102).text(tr("copy_recipe")).onClick(this::chooseTemplate).build();
             } else {
                 ui.button(508,4,124).text(tr("new_recipe")).tooltip(tr("new_recipe_hint")).onClick(this::chooseTemplate).build();
             }
         }
         if(!started) {
             started=true;
-            if(startBlank) {startBlank=false;send("new_tacz","");} else refresh();
+            refresh();
         }
         else resumePendingList();
     }
@@ -163,7 +157,6 @@ public final class NativeRecipeBrowserPage extends KineticPage {
         if(!packet.success()) {
             if(isOpen())notifyError(body);
             if(listing)resumeList=true;
-            else if(action.equals("new_tacz") && rows.isEmpty() && !listPending)refresh();
             else resumePendingList();
             return;
         }
@@ -182,7 +175,6 @@ public final class NativeRecipeBrowserPage extends KineticPage {
             }
             if(batch==0)searchUpdate=false;
         } else if(Set.of("open","template","new_tacz").contains(action)) {
-            if(action.equals("new_tacz") && rows.isEmpty() && !listPending)started=false;
             var editor=NativeRecipeEditorPage.create(body,this::refresh);if(editor!=null)openChild(editor);
         }
     }

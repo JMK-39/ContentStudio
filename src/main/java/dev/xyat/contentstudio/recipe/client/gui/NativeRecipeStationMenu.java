@@ -2,6 +2,7 @@ package dev.xyat.contentstudio.recipe.client.gui;
 
 import com.google.gson.*;
 import dev.xyat.contentstudio.recipe.nativeedit.*;
+import dev.xyat.contentstudio.recipe.client.RecipeJeiBridge;
 import dev.xyat.kineticcore.api.client.gui.page.KineticPage;
 import dev.xyat.kineticcore.api.client.gui.ui.KineticUi;
 import dev.xyat.kineticcore.api.client.gui.render.KineticGraphics;
@@ -51,7 +52,7 @@ final class NativeRecipeStationMenu {
         this.creating=creating;
         if(initial!=null) {initial.forEach(v->rows.add(v.getAsJsonObject().deepCopy()));started=true;ready=true;filter();}
     }
-    private JsonArray snapshot() {var array=new JsonArray();rows.forEach(array::add);return array;}
+    void cancel() {NativeRecipeClient.cancel(callback);}
     void build(KineticUi ui,int x,int y,int w,int h) {
         this.x=x;this.y=y;this.w=w;this.h=h;visibleRows=Math.max(1,h/42);
         updateScrollRange();
@@ -99,6 +100,12 @@ final class NativeRecipeStationMenu {
         if(!attached.getAsBoolean())return;
         var body=JsonParser.parseString(packet.body()).getAsJsonObject();
         if(!packet.success()) {NativeRecipeBrowserPage.notifyError(body);return;}
+        if(body.has("action") && "new_tacz".equals(body.get("action").getAsString())) {
+            // Keep the chooser as the direct parent of the draft, even when the pack has no templates.
+            var editor=NativeRecipeEditorPage.create(body,this::invalidate);
+            if(editor!=null)open.accept(editor);
+            return;
+        }
         int page=body.get("page").getAsInt();
         long version=body.has("catalog")?body.get("catalog").getAsLong():0;
         if(page!=nextPage || nextPage>0 && catalog!=version) {
@@ -108,7 +115,61 @@ final class NativeRecipeStationMenu {
         if(page==0)rows.clear();
         body.getAsJsonArray("rows").forEach(v->rows.add(v.getAsJsonObject()));
         if(page+1<body.get("pages").getAsInt()) {nextPage=page+1;request(nextPage);}
-        else {ready=true;filter();}
+        else {
+            if(isCreationRoot() && KineticPlatform.isModLoaded("tacz") &&
+                    rows.stream().noneMatch(r->NativeRecipeBrowserPage.TACZ_TYPE.equals(r.get("type").getAsString()))) {
+                // A blank recipe is possible even if all TaCZ recipes have been removed.
+                JsonObject station=new JsonObject();
+                station.addProperty("type",NativeRecipeBrowserPage.TACZ_TYPE);
+                station.addProperty("icon",NativeRecipeStations.icon(NativeRecipeBrowserPage.TACZ_TYPE));
+                station.addProperty("count",0);
+                rows.add(station);
+            }
+            ready=true;
+            filter();
+        }
+    }
+    private static boolean visible(String type,boolean jei) {
+        return jei || NativeRecipeBrowserPage.TACZ_TYPE.equals(type);
+    }
+    private static String createGroup(String type) {
+        return "create:sequenced_assembly".equals(type)?"sequence":"basic";
+    }
+
+    // Decide before opening a child. Skipped choices must never become a Back destination.
+    record Route(String group,List<JsonObject> choices) {}
+    static Route route(List<JsonObject> stations,String mod,String group,boolean jei) {
+        var choices=new ArrayList<JsonObject>();
+        boolean basic=false,sequence=false;
+        for(var row:stations) {
+            String type=row.get("type").getAsString();
+            if(!owner(row).equals(mod) || !visible(type,jei))continue;
+            if("create".equals(mod)) {
+                String kind=createGroup(type);
+                if(!group.isEmpty() && !kind.equals(group))continue;
+                if("sequence".equals(kind))sequence=true;else basic=true;
+            }
+            choices.add(row);
+        }
+        // Create may have many basic recipes but no sequenced assembly, or vice versa.
+        return new Route(basic!=sequence?(sequence?"sequence":"basic"):group,choices);
+    }
+    private void openStations(String mod,String group) {
+        var route=route(rows,mod,group,RecipeJeiBridge.jeiAvailable());
+        if(route.choices().size()==1) {
+            openType(mod,route.choices().get(0).get("type").getAsString());
+        } else if(!route.choices().isEmpty()) {
+            var snapshot=new JsonArray();
+            route.choices().forEach(snapshot::add);
+            open.accept(new NativeRecipeStationsPage(mod,route.group(),snapshot,creating));
+        }
+    }
+    private void openType(String mod,String type) {
+        if(creating && NativeRecipeBrowserPage.TACZ_TYPE.equals(type)) {
+            NativeRecipeClient.expect(NativeRecipeNetwork.request("new_tacz","","","",0,0,"",""),callback);
+        } else {
+            open.accept(new NativeRecipeBrowserPage(type,false,creating).forMod(mod));
+        }
     }
     private void filter() {
         populateCards();
@@ -119,39 +180,36 @@ final class NativeRecipeStationMenu {
     }
     private void populateCards() {
         cards.clear();String q=query.toLowerCase(Locale.ROOT).trim();
+        boolean jei=RecipeJeiBridge.jeiAvailable();
         if(namespace.isEmpty()) {
             var mods=new TreeMap<String,JsonObject>();
             for(var row:rows) {
                 String mod=owner(row);
-                if((dev.xyat.contentstudio.recipe.client.RecipeJeiBridge.jeiAvailable() || NativeRecipeBrowserPage.TACZ_TYPE.equals(row.get("type").getAsString()))&&!mod.equals("minecraft"))mods.merge(mod,row,(current,candidate)->
+                if(visible(row.get("type").getAsString(),jei)&&!mod.equals("minecraft"))mods.merge(mod,row,(current,candidate)->
                         current.get("icon").getAsString().equals("minecraft:knowledge_book")
                                 && !candidate.get("icon").getAsString().equals("minecraft:knowledge_book")?candidate:current);
             }
             mods.forEach((mod,row)->{
                 Component name=modLabel(mod);
                 if((mod+" "+KineticPlatform.displayName(mod)+" "+name.getString()).toLowerCase(Locale.ROOT).contains(q))cards.add(new Card(mod,name,icon(row),Component.literal(mod),
-                        ()->{
-                            if("tacz".equals(mod) && creating)open.accept(NativeRecipeBrowserPage.newTacz());
-                            else open.accept(new NativeRecipeStationsPage(mod,"",snapshot(),creating));
-                        }));
+                        ()->openStations(mod,"")));
             });return;
         }
         if(namespace.equals("create") && section.isEmpty()) {
             for(String group:List.of("basic","sequence")) {
                 var row=rows.stream().filter(r->owner(r).equals("create"))
-                        .filter(r->r.get("type").getAsString().equals("create:sequenced_assembly")==group.equals("sequence")).findFirst();
+                        .filter(r->createGroup(r.get("type").getAsString()).equals(group)).findFirst();
                 if(row.isPresent()&&(group+" "+tr("group."+group).getString()).toLowerCase(Locale.ROOT).contains(q))cards.add(new Card(group,tr("group."+group),icon(row.get()),tr("group."+group),
-                        ()->open.accept(new NativeRecipeStationsPage(namespace,group,snapshot(),creating))));
+                        ()->openStations(namespace,group)));
             }
         } else for(var row:rows) {
             String type=row.get("type").getAsString();
-            if(!dev.xyat.contentstudio.recipe.client.RecipeJeiBridge.jeiAvailable()&&!owner(row).equals("minecraft")&&!NativeRecipeBrowserPage.TACZ_TYPE.equals(type))continue;
+            if(!visible(type,jei))continue;
             if(!owner(row).equals(namespace))continue;
-            if(namespace.equals("create") && type.equals("create:sequenced_assembly")!=section.equals("sequence"))continue;
+            if(namespace.equals("create") && !createGroup(type).equals(section))continue;
             var icon=icon(row);Component name=icon.isEmpty()?Component.literal(type):icon.getHoverName();
             if((type+" "+name.getString()).toLowerCase(Locale.ROOT).contains(q))cards.add(new Card(type,name,icon,
-                    Component.literal(type+" ("+row.get("count").getAsInt()+")"),()->open.accept(
-                            creating && NativeRecipeBrowserPage.TACZ_TYPE.equals(type) ? NativeRecipeBrowserPage.newTacz() : new NativeRecipeBrowserPage(type,false,creating).forMod(namespace))));
+                    Component.literal(type+" ("+row.get("count").getAsInt()+")"),()->openType(namespace,type)));
         }
     }
     private static String owner(JsonObject row) {return row.has("owner")?row.get("owner").getAsString():row.get("type").getAsString().split(":",2)[0];}

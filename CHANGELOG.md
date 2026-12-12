@@ -1,3 +1,9 @@
+2026年12月12日 — 26.12.12 — Faster recipe navigation / 精简配方编辑入口
+- Use **New Recipe** to create a TaCZ recipe. The mod and workstation lists skip single-choice pages in both creation and browsing. Back returns to the list you came from.
+- In the TaCZ editor, both **+** slots open the standard item picker directly. Materials support individual items, tags and exact pack variants. The result picker opens with `@tacz` selected in the sidebar and the search box empty. Select a different mod to choose another result.
+- 从**新增配方**进入 TaCZ 编辑器。新增和浏览配方时，只有一个可选分组或工位就会自动跳过选择页，返回时直接回到上一层实际浏览的列表。
+- TaCZ 材料和成品槽的 **+** 直接打开通用物品搜索器。材料支持单个物品、标签与指定的枪包型号。成品默认选中左栏的 `@tacz`，搜索框保持空白，点其他模组即可切换成品来源。
+
 2026年12月11日 — 26.12.11 — Visual recipe editing / 可视化配方编辑
 - In the TaCZ and vanilla editors, click an ingredient slot on the left or the output slot on the right to choose or replace its item. Hover to see what the slot contains. Empty slots show a plus sign.
 - Create a TaCZ recipe from the Recipe Manager home page. Choose a pack variant, set the output quantity, add materials or tags, and see which installed workbenches will list it. The editor checks the draft before saving. Existing recipes can also be opened or copied.
